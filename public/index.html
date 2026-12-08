@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RenaraRoute - Manajemen Zona Pengiriman</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background-color: #fff5f7;
+      color: #333;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin-top: 0;
+      color: #c94a6a;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #f5cbd4;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 8px rgba(201, 74, 106, 0.06);
+    }
+    .form-group {
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      font-weight: bold;
+      margin-bottom: 4px;
+      font-size: 14px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #e5b8c2;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    button {
+      background-color: #e86f8c;
+      color: #fff;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #d45675;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 14px;
+    }
+    th, td {
+      border-bottom: 1px solid #f2dbe0;
+      padding: 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background-color: #ffe6ec;
+      color: #9e324d;
+    }
+    .status-msg {
+      margin-top: 10px;
+      font-size: 14px;
+      font-weight: bold;
+    }
+    code {
+      background: #fff0f3;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>RenaraRoute — Zona Pengiriman</h1>
+
+    <div class="card">
+      <h2>Tambah Zona Baru</h2>
+      <form id="zoneForm">
+        <div class="form-group">
+          <label for="zone_name">Nama Zona</label>
+          <input type="text" id="zone_name" placeholder="Contoh: Zona Merawang" required />
+        </div>
+
+        <div class="form-group">
+          <label for="distance_category">Kategori Jarak</label>
+          <select id="distance_category" required>
+            <option value="DEKAT">DEKAT</option>
+            <option value="SEDANG">SEDANG</option>
+            <option value="JAUH">JAUH</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="delivery_fee">Tarif Ongkir (Rp)</label>
+          <input type="number" id="delivery_fee" placeholder="Contoh: 7000" required />
+        </div>
+
+        <div class="form-group">
+          <label for="boundary">Boundary (JSON Array Koordinat)</label>
+          <textarea id="boundary" rows="3">[{"x":106.05,"y":-2.06},{"x":106.08,"y":-2.06},{"x":106.08,"y":-2.09},{"x":106.05,"y":-2.09}]</textarea>
+        </div>
+
+        <button type="submit">Simpan Zona</button>
+        <div id="statusMsg" class="status-msg"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Daftar Zona Pengiriman</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Nama Zona</th>
+            <th>Kategori</th>
+            <th>Ongkir</th>
+            <th>Boundary</th>
+          </tr>
+        </thead>
+        <tbody id="zonesTableBody">
+          <tr><td colspan="5">Memuat data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'http://localhost:3000/api/routes';
+    const zonesTableBody = document.getElementById('zonesTableBody');
+    const zoneForm = document.getElementById('zoneForm');
+    const statusMsg = document.getElementById('statusMsg');
+
+    async function loadZones() {
+      try {
+        const res = await fetch(API_URL);
+        const result = await res.json();
+
+        if (!result.data || result.data.length === 0) {
+          zonesTableBody.innerHTML = '<tr><td colspan="5">Belum ada data zona.</td></tr>';
+          return;
+        }
+
+        zonesTableBody.innerHTML = result.data.map(zone => `
+          <tr>
+            <td>${zone.zone_id}</td>
+            <td>${zone.zone_name}</td>
+            <td>${zone.distance_category}</td>
+            <td>Rp ${Number(zone.delivery_fee).toLocaleString('id-ID')}</td>
+            <td><code>${JSON.stringify(zone.boundary)}</code></td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        zonesTableBody.innerHTML = `<tr><td colspan="5">Gagal memuat data: ${err.message}</td></tr>`;
+      }
+    }
+
+    zoneForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      statusMsg.textContent = 'Menyimpan...';
+
+      let parsedBoundary;
+      try {
+        parsedBoundary = JSON.parse(document.getElementById('boundary').value);
+      } catch {
+        statusMsg.style.color = '#c92a2a';
+        statusMsg.textContent = 'Format JSON pada Boundary tidak valid.';
+        return;
+      }
+
+      const payload = {
+        zone_name: document.getElementById('zone_name').value.trim(),
+        distance_category: document.getElementById('distance_category').value,
+        delivery_fee: Number(document.getElementById('delivery_fee').value),
+        boundary: parsedBoundary
+      };
+
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          statusMsg.style.color = '#c92a2a';
+          statusMsg.textContent = data.message || 'Gagal menambah zona.';
+          return;
+        }
+
+        statusMsg.style.color = '#2b8a3e';
+        statusMsg.textContent = 'Zona berhasil ditambahkan!';
+        zoneForm.reset();
+        document.getElementById('boundary').value = '[{"x":106.05,"y":-2.06},{"x":106.08,"y":-2.06},{"x":106.08,"y":-2.09},{"x":106.05,"y":-2.09}]';
+        loadZones();
+      } catch (err) {
+        statusMsg.style.color = '#c92a2a';
+        statusMsg.textContent = `Error: ${err.message}`;
+      }
+    });
+
+    loadZones();
+  </script>
+</body>
+</html>
