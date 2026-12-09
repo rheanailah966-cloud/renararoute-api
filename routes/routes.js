@@ -1,23 +1,27 @@
 const express = require('express');
-const router = express.Router();
 const pool = require('../config/db');
+const { parseBoundary } = require('../utils/spatial');
 
+const router = express.Router();
 const DISTANCE_CATEGORIES = new Set(['DEKAT', 'SEDANG', 'JAUH']);
+
+function parseZoneId(value) {
+  if (!/^[1-9]\d*$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : null;
+}
 
 function validateZonePayload(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { error: 'Body permintaan harus berupa objek JSON.' };
   }
-
   const zoneName = typeof body.zone_name === 'string' ? body.zone_name.trim() : '';
-  if (!zoneName) {
-    return { error: 'Nama zona wajib diisi.' };
+  if (!zoneName || zoneName.length > 120) {
+    return { error: 'Nama zona wajib diisi dan maksimal 120 karakter.' };
   }
-
   if (!DISTANCE_CATEGORIES.has(body.distance_category)) {
     return { error: 'Kategori jarak harus DEKAT, SEDANG, atau JAUH.' };
   }
-
   const fee = body.delivery_fee;
   if (
     (typeof fee !== 'number' && (typeof fee !== 'string' || fee.trim() === '')) ||
@@ -27,209 +31,136 @@ function validateZonePayload(body) {
     return { error: 'Tarif ongkir harus berupa angka nol atau lebih.' };
   }
 
-  if (!Array.isArray(body.boundary)) {
-    return { error: 'Boundary harus berupa array koordinat JSON.' };
+  try {
+    return {
+      value: {
+        zone_name: zoneName,
+        distance_category: body.distance_category,
+        delivery_fee: Number(fee),
+        boundary: parseBoundary(body.boundary),
+      },
+    };
+  } catch (error) {
+    return { error: error.message };
   }
-
-  return {
-    value: {
-      zone_name: zoneName,
-      distance_category: body.distance_category,
-      delivery_fee: Number(fee),
-      boundary: JSON.stringify(body.boundary),
-    },
-  };
 }
 
-function parseZoneId(value) {
-  if (!/^[1-9]\d*$/.test(value)) {
-    return null;
-  }
+const selectZones = `SELECT zone_id, zone_name, distance_category, delivery_fee,
+  ST_AsGeoJSON(boundary) AS boundary
+  FROM delivery_zones`;
 
-  const id = Number(value);
-  return Number.isSafeInteger(id) ? id : null;
-}
-
-// GET semua data zona pengiriman
 router.get('/', async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM delivery_zones');
-    res.json({
-      status: 'ok',
-      data: rows,
-    });
-  } catch (err) {
-    console.error('Error GET data:', err);
-    res.status(500).json({
-      status: 'error',
-      message: 'Gagal mengambil data dari database',
-      error: err.message,
-    });
+    const [rows] = await pool.query(selectZones + ' ORDER BY zone_id');
+    res.json({ status: 'ok', data: rows });
+  } catch (error) {
+    console.error('Gagal mengambil zona pengiriman:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal mengambil data zona pengiriman.' });
   }
 });
 
-// GET satu data berdasarkan ID
 router.get('/:id', async (req, res) => {
+  const zoneId = parseZoneId(req.params.id);
+  if (zoneId === null) {
+    return res.status(400).json({ status: 'error', message: 'ID zona harus berupa bilangan bulat positif.' });
+  }
   try {
-    const [rows] = await pool.query(
-      'SELECT * FROM delivery_zones WHERE zone_id = ?',
-      [req.params.id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Data tidak ditemukan',
-      });
+    const [rows] = await pool.query(selectZones + ' WHERE zone_id = ?', [zoneId]);
+    if (!rows.length) {
+      return res.status(404).json({ status: 'error', message: 'Zona pengiriman tidak ditemukan.' });
     }
-
-    res.json({
-      status: 'ok',
-      data: rows[0],
-    });
-  } catch (err) {
-    console.error('Error GET detail data:', err);
-    res.status(500).json({
-      status: 'error',
-      message: 'Gagal mengambil detail data',
-      error: err.message,
-    });
+    res.json({ status: 'ok', data: rows[0] });
+  } catch (error) {
+    console.error('Gagal mengambil detail zona:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal mengambil detail zona pengiriman.' });
   }
 });
 
-// POST zona pengiriman baru
 router.post('/', async (req, res) => {
   const validation = validateZonePayload(req.body);
   if (validation.error) {
-    return res.status(400).json({
-      status: 'error',
-      message: validation.error,
-    });
+    return res.status(400).json({ status: 'error', message: validation.error });
   }
 
   try {
-    const [result] = await pool.query(
-      `INSERT INTO delivery_zones
-        (zone_name, distance_category, delivery_fee, boundary)
-       VALUES (?, ?, ?, ?)`,
-      [
-        validation.value.zone_name,
-        validation.value.distance_category,
-        validation.value.delivery_fee,
-        validation.value.boundary,
-      ]
-    );
-    const [rows] = await pool.query(
-      'SELECT * FROM delivery_zones WHERE zone_id = ?',
-      [result.insertId]
-    );
-
-    res.status(201).json({
-      status: 'ok',
-      message: 'Zona pengiriman berhasil ditambahkan.',
-      data: rows[0],
-    });
-  } catch (err) {
-    console.error('Error POST data:', err);
-    res.status(500).json({
-      status: 'error',
-      message: 'Gagal menambahkan zona pengiriman',
-      error: err.message,
-    });
+    const zone = validation.value;
+    const [result] = zone.boundary
+      ? await pool.query(
+        `INSERT INTO delivery_zones
+          (zone_name, distance_category, delivery_fee, boundary)
+         VALUES (?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))`,
+        [zone.zone_name, zone.distance_category, zone.delivery_fee, zone.boundary]
+      )
+      : await pool.query(
+        `INSERT INTO delivery_zones
+          (zone_name, distance_category, delivery_fee, boundary)
+         VALUES (?, ?, ?, NULL)`,
+        [zone.zone_name, zone.distance_category, zone.delivery_fee]
+      );
+    const [rows] = await pool.query(selectZones + ' WHERE zone_id = ?', [result.insertId]);
+    res.status(201).json({ status: 'ok', message: 'Zona pengiriman berhasil ditambahkan.', data: rows[0] });
+  } catch (error) {
+    console.error('Gagal menambahkan zona pengiriman:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal menambahkan zona pengiriman.' });
   }
 });
 
-// PUT perbarui zona pengiriman
 router.put('/:id', async (req, res) => {
   const zoneId = parseZoneId(req.params.id);
   if (zoneId === null) {
-    return res.status(400).json({
-      status: 'error',
-      message: 'ID zona harus berupa bilangan bulat positif.',
-    });
+    return res.status(400).json({ status: 'error', message: 'ID zona harus berupa bilangan bulat positif.' });
   }
-
   const validation = validateZonePayload(req.body);
   if (validation.error) {
-    return res.status(400).json({
-      status: 'error',
-      message: validation.error,
-    });
+    return res.status(400).json({ status: 'error', message: validation.error });
   }
 
   try {
-    await pool.query(
-      `UPDATE delivery_zones
-       SET zone_name = ?, distance_category = ?, delivery_fee = ?, boundary = ?
-       WHERE zone_id = ?`,
-      [
-        validation.value.zone_name,
-        validation.value.distance_category,
-        validation.value.delivery_fee,
-        validation.value.boundary,
-        zoneId,
-      ]
-    );
-    const [rows] = await pool.query(
-      'SELECT * FROM delivery_zones WHERE zone_id = ?',
-      [zoneId]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Data tidak ditemukan',
-      });
+    const zone = validation.value;
+    if (zone.boundary) {
+      await pool.query(
+        `UPDATE delivery_zones
+         SET zone_name = ?, distance_category = ?, delivery_fee = ?,
+             boundary = ST_GeomFromText(?, 4326, 'axis-order=long-lat')
+         WHERE zone_id = ?`,
+        [zone.zone_name, zone.distance_category, zone.delivery_fee, zone.boundary, zoneId]
+      );
+    } else {
+      await pool.query(
+        `UPDATE delivery_zones
+         SET zone_name = ?, distance_category = ?, delivery_fee = ?, boundary = NULL
+         WHERE zone_id = ?`,
+        [zone.zone_name, zone.distance_category, zone.delivery_fee, zoneId]
+      );
     }
-
-    res.json({
-      status: 'ok',
-      message: 'Zona pengiriman berhasil diperbarui.',
-      data: rows[0],
-    });
-  } catch (err) {
-    console.error('Error PUT data:', err);
-    res.status(500).json({
-      status: 'error',
-      message: 'Gagal memperbarui zona pengiriman',
-      error: err.message,
-    });
+    const [rows] = await pool.query(selectZones + ' WHERE zone_id = ?', [zoneId]);
+    if (!rows.length) {
+      return res.status(404).json({ status: 'error', message: 'Zona pengiriman tidak ditemukan.' });
+    }
+    res.json({ status: 'ok', message: 'Zona pengiriman berhasil diperbarui.', data: rows[0] });
+  } catch (error) {
+    console.error('Gagal memperbarui zona pengiriman:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal memperbarui zona pengiriman.' });
   }
 });
 
-// DELETE zona pengiriman
 router.delete('/:id', async (req, res) => {
   const zoneId = parseZoneId(req.params.id);
   if (zoneId === null) {
-    return res.status(400).json({
-      status: 'error',
-      message: 'ID zona harus berupa bilangan bulat positif.',
-    });
+    return res.status(400).json({ status: 'error', message: 'ID zona harus berupa bilangan bulat positif.' });
   }
-
   try {
-    const [result] = await pool.query(
-      'DELETE FROM delivery_zones WHERE zone_id = ?',
-      [zoneId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({
-        status: 'error',
-        message: 'Data tidak ditemukan',
-      });
+    const [result] = await pool.query('DELETE FROM delivery_zones WHERE zone_id = ?', [zoneId]);
+    if (!result.affectedRows) {
+      return res.status(404).json({ status: 'error', message: 'Zona pengiriman tidak ditemukan.' });
     }
-
-    res.json({
-      status: 'ok',
-      message: 'Zona pengiriman berhasil dihapus.',
-    });
-  } catch (err) {
-    console.error('Error DELETE data:', err);
-    res.status(500).json({
+    res.json({ status: 'ok', message: 'Zona pengiriman berhasil dihapus.' });
+  } catch (error) {
+    console.error('Gagal menghapus zona pengiriman:', error);
+    const referenced = error.code === 'ER_ROW_IS_REFERENCED' || error.code === 'ER_ROW_IS_REFERENCED_2';
+    res.status(referenced ? 409 : 500).json({
       status: 'error',
-      message: 'Gagal menghapus zona pengiriman',
-      error: err.message,
+      message: referenced ? 'Zona tidak dapat dihapus karena masih digunakan pelanggan.' : 'Gagal menghapus zona pengiriman.',
     });
   }
 });
