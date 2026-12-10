@@ -16,8 +16,8 @@ function validateZonePayload(body) {
     return { error: 'Body permintaan harus berupa objek JSON.' };
   }
   const zoneName = typeof body.zone_name === 'string' ? body.zone_name.trim() : '';
-  if (!zoneName || zoneName.length > 120) {
-    return { error: 'Nama zona wajib diisi dan maksimal 120 karakter.' };
+  if (!zoneName || zoneName.length > 100) {
+    return { error: 'Nama zona wajib diisi dan maksimal 100 karakter.' };
   }
   if (!DISTANCE_CATEGORIES.has(body.distance_category)) {
     return { error: 'Kategori jarak harus DEKAT, SEDANG, atau JAUH.' };
@@ -26,9 +26,10 @@ function validateZonePayload(body) {
   if (
     (typeof fee !== 'number' && (typeof fee !== 'string' || fee.trim() === '')) ||
     !Number.isFinite(Number(fee)) ||
-    Number(fee) < 0
+    Number(fee) < 0 ||
+    Number(fee) > 99999999.99
   ) {
-    return { error: 'Tarif ongkir harus berupa angka nol atau lebih.' };
+    return { error: 'Tarif ongkir harus berada di antara Rp 0 dan Rp 99.999.999,99.' };
   }
 
   try {
@@ -36,8 +37,11 @@ function validateZonePayload(body) {
       value: {
         zone_name: zoneName,
         distance_category: body.distance_category,
-        delivery_fee: Number(fee),
-        boundary: parseBoundary(body.boundary),
+        delivery_fee: Math.round(Number(fee) * 100) / 100,
+        boundary: Object.prototype.hasOwnProperty.call(body, 'boundary')
+          ? parseBoundary(body.boundary)
+          : null,
+        boundaryProvided: Object.prototype.hasOwnProperty.call(body, 'boundary'),
       },
     };
   } catch (error) {
@@ -117,7 +121,14 @@ router.put('/:id', async (req, res) => {
 
   try {
     const zone = validation.value;
-    if (zone.boundary) {
+    if (!zone.boundaryProvided) {
+      await pool.query(
+        `UPDATE delivery_zones
+         SET zone_name = ?, distance_category = ?, delivery_fee = ?
+         WHERE zone_id = ?`,
+        [zone.zone_name, zone.distance_category, zone.delivery_fee, zoneId]
+      );
+    } else if (zone.boundary) {
       await pool.query(
         `UPDATE delivery_zones
          SET zone_name = ?, distance_category = ?, delivery_fee = ?,

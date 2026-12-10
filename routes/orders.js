@@ -4,6 +4,7 @@ const pool = require('../config/db');
 const router = express.Router();
 const ORDER_TYPES = new Set(['DELIVERY', 'PICKUP']);
 const DELIVERY_STATUSES = new Set(['PENDING', 'DELIVERED', 'CANCELLED']);
+const MAX_AMOUNT_CENTS = 9999999999;
 
 function positiveInteger(value) {
   if (
@@ -48,12 +49,18 @@ function validateOrder(body) {
   return { value: { customer_id: customerId, order_type: body.order_type, items: items } };
 }
 
-async function getOrder(connection, orderId) {
+async function loadOrder(connection, orderId) {
   const [orders] = await connection.query(
     `SELECT o.order_id, o.customer_id, o.order_date, o.order_type,
-            o.total_amount, o.delivery_status, c.full_name AS customer_name
+            o.total_amount, o.delivery_status, c.full_name AS customer_name,
+            c.address AS customer_address, ST_AsGeoJSON(c.location) AS customer_location,
+            c.zone_id, dz.zone_name, dz.delivery_fee AS zone_delivery_fee,
+            COALESCE(op.payment_status, 'UNPAID') AS payment_status,
+            op.confirmed_at AS payment_confirmed_at
      FROM orders o
      LEFT JOIN customers c ON c.customer_id = o.customer_id
+     LEFT JOIN delivery_zones dz ON dz.zone_id = c.zone_id
+     LEFT JOIN order_payments op ON op.order_id = o.order_id
      WHERE o.order_id = ?`,
     [orderId]
   );
@@ -71,35 +78,109 @@ async function getOrder(connection, orderId) {
   return orders[0];
 }
 
+async function loadOrderList(connection) {
+  const [orders] = await connection.query(
+    `SELECT o.order_id, o.customer_id, o.order_date, o.order_type,
+            o.total_amount, o.delivery_status, c.full_name AS customer_name,
+            c.address AS customer_address, ST_AsGeoJSON(c.location) AS customer_location,
+            c.zone_id, dz.zone_name, dz.delivery_fee AS zone_delivery_fee,
+            COALESCE(op.payment_status, 'UNPAID') AS payment_status,
+            op.confirmed_at AS payment_confirmed_at
+     FROM orders o
+     LEFT JOIN customers c ON c.customer_id = o.customer_id
+     LEFT JOIN delivery_zones dz ON dz.zone_id = c.zone_id
+     LEFT JOIN order_payments op ON op.order_id = o.order_id
+     ORDER BY o.order_date DESC, o.order_id DESC`
+  );
+  if (!orders.length) return orders;
+
+  const orderIds = orders.map(function (order) { return order.order_id; });
+  const [items] = await connection.query(
+    `SELECT oi.item_id, oi.order_id, oi.product_id, p.product_name,
+            oi.quantity, oi.subtotal
+     FROM order_items oi
+     LEFT JOIN products p ON p.product_id = oi.product_id
+     WHERE oi.order_id IN (?)
+     ORDER BY oi.item_id`,
+    [orderIds]
+  );
+  const itemsByOrder = new Map(orders.map(function (order) { return [String(order.order_id), []]; }));
+  items.forEach(function (item) {
+    const orderItems = itemsByOrder.get(String(item.order_id));
+    if (orderItems) orderItems.push(item);
+  });
+  orders.forEach(function (order) { order.items = itemsByOrder.get(String(order.order_id)); });
+  return orders;
+}
+
+async function priceItems(connection, order, customer) {
+  let deliveryFeeCents = 0;
+  if (order.order_type === 'DELIVERY') {
+    if (customer.zone_id == null) {
+      return { error: 'Pelanggan belum memiliki zona pengiriman.' };
+    }
+    const [zones] = await connection.query(
+      'SELECT delivery_fee FROM delivery_zones WHERE zone_id = ?',
+      [customer.zone_id]
+    );
+    if (!zones.length) return { error: 'Zona pengiriman pelanggan tidak ditemukan.' };
+    deliveryFeeCents = Math.round(Number(zones[0].delivery_fee) * 100);
+  }
+
+  const productIds = order.items.map(function (item) { return item.product_id; });
+  const [products] = await connection.query(
+    'SELECT product_id, price FROM products WHERE product_id IN (?) FOR UPDATE',
+    [productIds]
+  );
+  const productsById = new Map(products.map(function (product) {
+    return [Number(product.product_id), Math.round(Number(product.price) * 100)];
+  }));
+  if (productsById.size !== order.items.length || order.items.some(function (item) {
+    return !productsById.has(item.product_id);
+  })) {
+    return { error: 'Satu atau lebih produk tidak ditemukan.' };
+  }
+
+  const items = order.items.map(function (item) {
+    return {
+      product_id: item.product_id,
+      quantity: item.quantity,
+      subtotal_cents: productsById.get(item.product_id) * item.quantity,
+    };
+  });
+  const totalCents = items.reduce(function (sum, item) { return sum + item.subtotal_cents; }, deliveryFeeCents);
+  if (
+    !Number.isSafeInteger(totalCents) ||
+    totalCents < 0 ||
+    totalCents > MAX_AMOUNT_CENTS ||
+    items.some(function (item) { return item.subtotal_cents > MAX_AMOUNT_CENTS; })
+  ) {
+    return { error: 'Total pesanan melebihi batas nilai yang dapat disimpan.' };
+  }
+  return {
+    items: items.map(function (item) {
+      return {
+        product_id: item.product_id,
+        quantity: item.quantity,
+        subtotal: (item.subtotal_cents / 100).toFixed(2),
+      };
+    }),
+    total_amount: (totalCents / 100).toFixed(2),
+  };
+}
+
+async function insertItems(connection, orderId, items) {
+  for (const item of items) {
+    await connection.query(
+      'INSERT INTO order_items (order_id, product_id, quantity, subtotal) VALUES (?, ?, ?, ?)',
+      [orderId, item.product_id, item.quantity, item.subtotal]
+    );
+  }
+}
+
 router.get('/', async (req, res) => {
   try {
-    const [orders] = await pool.query(
-      `SELECT o.order_id, o.customer_id, o.order_date, o.order_type,
-              o.total_amount, o.delivery_status, c.full_name AS customer_name
-       FROM orders o
-       LEFT JOIN customers c ON c.customer_id = o.customer_id
-       ORDER BY o.order_date DESC, o.order_id DESC`
-    );
-    if (orders.length) {
-      const orderIds = orders.map(function (order) { return order.order_id; });
-      const [items] = await pool.query(
-        `SELECT oi.item_id, oi.order_id, oi.product_id, p.product_name,
-                oi.quantity, oi.subtotal
-         FROM order_items oi
-         LEFT JOIN products p ON p.product_id = oi.product_id
-         WHERE oi.order_id IN (?)
-         ORDER BY oi.item_id`,
-        [orderIds]
-      );
-      const itemsByOrder = new Map(orders.map(function (order) { return [String(order.order_id), []]; }));
-      items.forEach(function (item) {
-        const orderItems = itemsByOrder.get(String(item.order_id));
-        if (orderItems) orderItems.push(item);
-      });
-      orders.forEach(function (order) { order.items = itemsByOrder.get(String(order.order_id)); });
-    } else {
-      orders.forEach(function (order) { order.items = []; });
-    }
+    const orders = await loadOrderList(pool);
     res.json({ status: 'ok', data: orders });
   } catch (error) {
     console.error('Gagal mengambil pesanan:', error);
@@ -118,7 +199,6 @@ router.post('/', async (req, res) => {
     const order = validation.value;
     connection = await pool.getConnection();
     await connection.beginTransaction();
-
     const [customers] = await connection.query(
       'SELECT customer_id, zone_id FROM customers WHERE customer_id = ? FOR UPDATE',
       [order.customer_id]
@@ -128,59 +208,20 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'Pelanggan yang dipilih tidak ditemukan.' });
     }
 
-    let deliveryFee = 0;
-    if (order.order_type === 'DELIVERY' && customers[0].zone_id != null) {
-      const [zones] = await connection.query(
-        'SELECT delivery_fee FROM delivery_zones WHERE zone_id = ?',
-        [customers[0].zone_id]
-      );
-      if (!zones.length) {
-        await connection.rollback();
-        return res.status(400).json({ status: 'error', message: 'Zona pengiriman pelanggan tidak ditemukan.' });
-      }
-      deliveryFee = Number(zones[0].delivery_fee);
-    } else if (order.order_type === 'DELIVERY') {
+    const priced = await priceItems(connection, order, customers[0]);
+    if (priced.error) {
       await connection.rollback();
-      return res.status(400).json({ status: 'error', message: 'Pelanggan belum memiliki zona pengiriman.' });
+      return res.status(400).json({ status: 'error', message: priced.error });
     }
-
-    const productIds = order.items.map(function (item) { return item.product_id; });
-    const [products] = await connection.query(
-      'SELECT product_id, price FROM products WHERE product_id IN (?) FOR UPDATE',
-      [productIds]
-    );
-    const productsById = new Map(products.map(function (product) {
-      return [Number(product.product_id), Number(product.price)];
-    }));
-    if (productsById.size !== order.items.length || order.items.some(function (item) {
-      return !productsById.has(item.product_id);
-    })) {
-      await connection.rollback();
-      return res.status(400).json({ status: 'error', message: 'Satu atau lebih produk tidak ditemukan.' });
-    }
-
-    const roundMoney = function (amount) { return Math.round((amount + Number.EPSILON) * 100) / 100; };
-    const items = order.items.map(function (item) {
-      return {
-        product_id: item.product_id,
-        quantity: item.quantity,
-        subtotal: roundMoney(productsById.get(item.product_id) * item.quantity),
-      };
-    });
-    const total = roundMoney(items.reduce(function (sum, item) { return sum + item.subtotal; }, deliveryFee));
     const [result] = await connection.query(
       `INSERT INTO orders
         (customer_id, order_date, order_type, total_amount, delivery_status)
-       VALUES (?, CURRENT_TIMESTAMP, ?, ?, 'PENDING')`,
-      [order.customer_id, order.order_type, total]
+       VALUES (?, CURRENT_DATE, ?, ?, 'PENDING')`,
+      [order.customer_id, order.order_type, priced.total_amount]
     );
-    for (const item of items) {
-      await connection.query(
-        'INSERT INTO order_items (order_id, product_id, quantity, subtotal) VALUES (?, ?, ?, ?)',
-        [result.insertId, item.product_id, item.quantity, item.subtotal]
-      );
-    }
-    const createdOrder = await getOrder(connection, result.insertId);
+    await insertItems(connection, result.insertId, priced.items);
+    await connection.query('INSERT INTO order_payments (order_id) VALUES (?)', [result.insertId]);
+    const createdOrder = await loadOrder(connection, result.insertId);
     await connection.commit();
     res.status(201).json({ status: 'ok', message: 'Pesanan berhasil dibuat.', data: createdOrder });
   } catch (error) {
@@ -198,6 +239,112 @@ router.post('/', async (req, res) => {
   }
 });
 
+router.put('/:id', async (req, res) => {
+  const orderId = positiveInteger(req.params.id);
+  if (orderId === null) {
+    return res.status(400).json({ status: 'error', message: 'ID pesanan harus berupa bilangan bulat positif.' });
+  }
+  const validation = validateOrder(req.body);
+  if (validation.error) {
+    return res.status(400).json({ status: 'error', message: validation.error });
+  }
+
+  let connection;
+  try {
+    const order = validation.value;
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [currentOrders] = await connection.query(
+      'SELECT order_id, delivery_status FROM orders WHERE order_id = ? FOR UPDATE',
+      [orderId]
+    );
+    if (!currentOrders.length) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', message: 'Pesanan tidak ditemukan.' });
+    }
+    const [payments] = await connection.query(
+      'SELECT payment_status FROM order_payments WHERE order_id = ? FOR UPDATE',
+      [orderId]
+    );
+    if (
+      currentOrders[0].delivery_status !== 'PENDING' ||
+      (payments[0] && payments[0].payment_status === 'PAID')
+    ) {
+      await connection.rollback();
+      return res.status(409).json({ status: 'error', message: 'Hanya pesanan pending yang belum dibayar dapat diedit.' });
+    }
+    const [customers] = await connection.query(
+      'SELECT customer_id, zone_id FROM customers WHERE customer_id = ? FOR UPDATE',
+      [order.customer_id]
+    );
+    if (!customers.length) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', message: 'Pelanggan yang dipilih tidak ditemukan.' });
+    }
+    const priced = await priceItems(connection, order, customers[0]);
+    if (priced.error) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', message: priced.error });
+    }
+
+    await connection.query(
+      'UPDATE orders SET customer_id = ?, order_type = ?, total_amount = ? WHERE order_id = ?',
+      [order.customer_id, order.order_type, priced.total_amount, orderId]
+    );
+    await connection.query('DELETE FROM order_items WHERE order_id = ?', [orderId]);
+    await insertItems(connection, orderId, priced.items);
+    const updatedOrder = await loadOrder(connection, orderId);
+    await connection.commit();
+    res.json({ status: 'ok', message: 'Pesanan berhasil diperbarui.', data: updatedOrder });
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Gagal membatalkan perubahan pesanan:', rollbackError);
+      }
+    }
+    console.error('Gagal memperbarui pesanan:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal memperbarui pesanan.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.delete('/:id', async (req, res) => {
+  const orderId = positiveInteger(req.params.id);
+  if (orderId === null) {
+    return res.status(400).json({ status: 'error', message: 'ID pesanan harus berupa bilangan bulat positif.' });
+  }
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [orders] = await connection.query('SELECT order_id FROM orders WHERE order_id = ? FOR UPDATE', [orderId]);
+    if (!orders.length) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', message: 'Pesanan tidak ditemukan.' });
+    }
+    await connection.query('DELETE FROM order_items WHERE order_id = ?', [orderId]);
+    await connection.query('DELETE FROM order_payments WHERE order_id = ?', [orderId]);
+    await connection.query('DELETE FROM orders WHERE order_id = ?', [orderId]);
+    await connection.commit();
+    res.json({ status: 'ok', message: 'Pesanan berhasil dihapus.' });
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Gagal membatalkan penghapusan pesanan:', rollbackError);
+      }
+    }
+    console.error('Gagal menghapus pesanan:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal menghapus pesanan.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
 router.patch('/:id/status', async (req, res) => {
   const orderId = positiveInteger(req.params.id);
   const status = req.body && req.body.delivery_status;
@@ -207,22 +354,92 @@ router.patch('/:id/status', async (req, res) => {
   if (!DELIVERY_STATUSES.has(status)) {
     return res.status(400).json({ status: 'error', message: 'Status harus PENDING, DELIVERED, atau CANCELLED.' });
   }
+  let connection;
   try {
-    const [result] = await pool.query(
-      'UPDATE orders SET delivery_status = ? WHERE order_id = ?',
-      [status, orderId]
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [orders] = await connection.query(
+      'SELECT delivery_status FROM orders WHERE order_id = ? FOR UPDATE',
+      [orderId]
     );
-    if (!result.affectedRows) {
-      const [rows] = await pool.query('SELECT order_id FROM orders WHERE order_id = ?', [orderId]);
-      if (!rows.length) {
-        return res.status(404).json({ status: 'error', message: 'Pesanan tidak ditemukan.' });
-      }
+    if (!orders.length) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', message: 'Pesanan tidak ditemukan.' });
     }
-    const order = await getOrder(pool, orderId);
+    const currentStatus = orders[0].delivery_status;
+    if (currentStatus !== status && currentStatus !== 'PENDING') {
+      await connection.rollback();
+      return res.status(409).json({ status: 'error', message: 'Status pesanan ini sudah final dan tidak dapat diubah kembali.' });
+    }
+    if (currentStatus !== status) {
+      await connection.query('UPDATE orders SET delivery_status = ? WHERE order_id = ?', [status, orderId]);
+    }
+    const order = await loadOrder(connection, orderId);
+    await connection.commit();
     res.json({ status: 'ok', message: 'Status pesanan berhasil diperbarui.', data: order });
   } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Gagal membatalkan perubahan status pesanan:', rollbackError);
+      }
+    }
     console.error('Gagal memperbarui status pesanan:', error);
     res.status(500).json({ status: 'error', message: 'Gagal memperbarui status pesanan.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.patch('/:id/payment', async (req, res) => {
+  const orderId = positiveInteger(req.params.id);
+  if (orderId === null) {
+    return res.status(400).json({ status: 'error', message: 'ID pesanan harus berupa bilangan bulat positif.' });
+  }
+  if (!req.body || req.body.payment_status !== 'PAID') {
+    return res.status(400).json({ status: 'error', message: 'Konfirmasi pembayaran harus menggunakan status PAID.' });
+  }
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [orders] = await connection.query(
+      'SELECT order_id, delivery_status FROM orders WHERE order_id = ? FOR UPDATE',
+      [orderId]
+    );
+    if (!orders.length) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', message: 'Pesanan tidak ditemukan.' });
+    }
+    if (orders[0].delivery_status === 'CANCELLED') {
+      await connection.rollback();
+      return res.status(409).json({ status: 'error', message: 'Pembayaran tidak dapat dikonfirmasi untuk pesanan yang dibatalkan.' });
+    }
+    await connection.query(
+      `INSERT INTO order_payments (order_id, payment_status, confirmed_at)
+       VALUES (?, 'PAID', CURRENT_TIMESTAMP)
+       ON DUPLICATE KEY UPDATE
+         confirmed_at = COALESCE(confirmed_at, CURRENT_TIMESTAMP),
+         payment_status = 'PAID'`,
+      [orderId]
+    );
+    const order = await loadOrder(connection, orderId);
+    await connection.commit();
+    res.json({ status: 'ok', message: 'Pembayaran berhasil dikonfirmasi.', data: order });
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Gagal membatalkan konfirmasi pembayaran:', rollbackError);
+      }
+    }
+    console.error('Gagal mengonfirmasi pembayaran:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal mengonfirmasi pembayaran.' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
