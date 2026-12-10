@@ -149,13 +149,21 @@
     .leaflet-popup-content a { display: inline-block; margin-top: 5px; }
     .courier-order-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
     .map-link { text-decoration: none; }
+    .trend-panel { margin-bottom: 12px; }
+    .trend-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .trend-mode { display: flex; gap: 6px; }
+    .trend-mode .tab { min-height: 36px; }
+    .trend-mode .tab.active { border-color: #f0aab9; background: #fff1f5; color: var(--brand-dark); }
+    .trend-summary { color: #604450; font-size: 13px; font-weight: 800; }
+    .trend-chart-wrap { position: relative; height: 290px; border: 1px solid #f0d7e0; border-radius: 12px; background: #fff; padding: 10px; }
+    #deliveryTrendChart { width: 100% !important; height: 270px !important; }
     .login-shell { width: min(100%, 520px); margin: clamp(24px, 8vh, 80px) auto; }
     .login-brand { display: flex; align-items: center; gap: 12px; margin: 0 0 18px 4px; }
     .login-brand .brand-logo { width: 52px; height: 52px; flex-basis: 52px; }
     .login-panel { padding: clamp(20px, 5vw, 34px); }
     .login-panel h1 { font-size: clamp(30px, 7vw, 38px); }
     .login-panel .panel-note { margin: 8px 0 20px; font-size: 14px; }
-    .login-roles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 20px; padding: 5px; border-radius: 12px; background: #fff1f5; }
+    .login-roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 20px; padding: 5px; border-radius: 12px; background: #fff1f5; }
     .login-role { min-height: 42px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-weight: 800; }
     .login-role.active { background: #fff; color: var(--brand-dark); box-shadow: 0 3px 10px rgba(131,57,84,.1); }
     .login-submit { width: 100%; min-height: 42px; margin-top: 4px; font-size: 14px; }
@@ -164,6 +172,11 @@
     .google-signin-area { display: flex; min-height: 42px; justify-content: center; }
     .login-hint { margin: 13px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
     .login-hint.error { color: var(--danger); }
+    .forgot-row { display: flex; justify-content: flex-end; margin-top: -4px; }
+    .forgot-link { padding: 2px 0; border: 0; background: transparent; color: var(--brand-dark); font-size: 13px; font-weight: 800; text-decoration: underline; }
+    .reset-panel { display: grid; gap: 12px; }
+    .reset-step { display: inline-flex; width: fit-content; margin: 0 0 2px; padding: 4px 9px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-dark); font-size: 12px; font-weight: 800; }
+    .reset-code { margin: 0; padding: 10px 12px; border: 1px dashed #dba2b6; border-radius: 10px; background: #fff7fa; color: var(--brand-dark); font-size: 13px; font-weight: 800; }
     .account-badge { display: flex; align-items: center; gap: 9px; padding: 5px 6px 5px 12px; border: 1px solid rgba(255,255,255,.95); border-radius: 99px; background: #fff; }
     .account-name { max-width: 180px; overflow: hidden; color: var(--brand-dark); font-size: 12px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
     .courier-admin { display: grid; grid-template-columns: minmax(240px, .75fr) minmax(0, 1.5fr); gap: 16px; align-items: start; }
@@ -238,10 +251,12 @@
         <div class="login-roles" role="tablist" aria-label="Pilih jenis akun">
           <button class="login-role active" type="button" role="tab" aria-selected="true" data-login-role="OWNER">Login Owner</button>
           <button class="login-role" type="button" role="tab" aria-selected="false" data-login-role="COURIER">Login Kurir</button>
+          <button class="login-role" type="button" role="tab" aria-selected="false" data-login-role="CASHIER">Login Kasir</button>
         </div>
         <form id="ownerLoginForm" class="form-grid">
           <div class="field"><label for="ownerEmail">Gmail Owner</label><input id="ownerEmail" name="email" type="email" autocomplete="username" maxlength="254" placeholder="nama@gmail.com" required /></div>
           <div class="field"><label for="ownerPassword">Password</label><input id="ownerPassword" name="password" type="password" autocomplete="current-password" maxlength="256" required /></div>
+          <div class="forgot-row"><button id="forgotPasswordButton" class="forgot-link" type="button">Lupa password?</button></div>
           <button id="ownerLoginButton" class="btn btn-primary login-submit" type="submit">Masuk sebagai Owner</button>
         </form>
         <form id="courierLoginForm" class="form-grid" hidden>
@@ -249,11 +264,38 @@
           <div class="field"><label for="courierCode">Kode Akses dari Owner</label><input id="courierCode" name="access_code" type="password" autocomplete="current-password" minlength="8" maxlength="128" required /></div>
           <button id="courierLoginButton" class="btn btn-primary login-submit" type="submit">Ajukan login Kurir</button>
         </form>
+        <form id="cashierLoginForm" class="form-grid" hidden>
+          <div class="field"><label for="cashierName">Nama Kasir</label><input id="cashierName" name="name" autocomplete="username" maxlength="100" required /></div>
+          <div class="field"><label for="cashierCode">Kode Akses dari Owner</label><input id="cashierCode" name="access_code" type="password" autocomplete="current-password" minlength="8" maxlength="128" required /></div>
+          <button id="cashierLoginButton" class="btn btn-primary login-submit" type="submit">Ajukan login Kasir</button>
+        </form>
         <div id="googleLoginBlock">
           <div class="login-divider"><span>atau</span></div>
           <div id="googleSignInArea" class="google-signin-area" hidden></div>
           <button id="googleDemoButton" class="btn btn-secondary login-submit" type="button" hidden>Lanjutkan dengan Google · Demo lokal</button>
         </div>
+        <section id="ownerResetPanel" class="reset-panel" aria-labelledby="resetPasswordTitle" hidden>
+          <p class="eyebrow">Reset password</p>
+          <h2 id="resetPasswordTitle">Pulihkan akun Owner</h2>
+          <div id="resetRequestStep">
+            <span class="reset-step">Tahap 1 dari 2 · Minta kode</span>
+            <form id="forgotPasswordForm" class="form-grid">
+              <div class="field"><label for="resetEmail">Gmail Owner</label><input id="resetEmail" type="email" autocomplete="email" maxlength="254" placeholder="nama@gmail.com" required /></div>
+              <button id="sendResetCodeButton" class="btn btn-primary login-submit" type="submit">Kirim kode reset</button>
+            </form>
+          </div>
+          <div id="resetConfirmStep" hidden>
+            <span class="reset-step">Tahap 2 dari 2 · Verifikasi</span>
+            <p id="resetLocalCode" class="reset-code" hidden></p>
+            <form id="resetPasswordForm" class="form-grid">
+              <div class="field"><label for="resetOtp">Kode Verifikasi 6 digit</label><input id="resetOtp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required /></div>
+              <div class="field"><label for="resetNewPassword">Password Baru</label><input id="resetNewPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required /></div>
+              <div class="field"><label for="resetConfirmPassword">Konfirmasi Password Baru</label><input id="resetConfirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required /></div>
+              <button id="saveResetPasswordButton" class="btn btn-primary login-submit" type="submit">Simpan password baru</button>
+            </form>
+          </div>
+          <button id="backToLoginButton" class="btn btn-secondary" type="button">Kembali ke login</button>
+        </section>
         <p id="loginStatus" class="login-hint" role="status" aria-live="polite">Memeriksa konfigurasi akun...</p>
       </section>
     </section>
@@ -304,7 +346,8 @@
         <button class="tab active" type="button" data-tab="customers">Pelanggan</button>
         <button class="tab" type="button" data-tab="orders">Pesanan &amp; item</button>
         <button class="tab" type="button" data-tab="products">Daftar produk</button>
-        <button class="tab" type="button" data-tab="couriers">Kelola Akses Kurir</button>
+        <button class="tab" type="button" data-tab="history">Riwayat Transaksi Delivery</button>
+        <button class="tab" type="button" data-tab="couriers">Kelola Akses Kurir &amp; Kasir</button>
         <button id="refreshAllButton" class="btn btn-secondary" type="button">Muat ulang</button>
       </nav>
 
@@ -369,6 +412,63 @@
         </div>
       </section>
 
+      <section id="panel-history" class="tab-panel" hidden>
+        <section class="panel" aria-labelledby="historyTitle">
+          <div class="panel-heading">
+            <div><h2 id="historyTitle">Riwayat Transaksi Delivery</h2><p class="panel-note">Riwayat lengkap dan rekap penjualan delivery yang sudah diterima.</p></div>
+            <div class="table-tools">
+              <select id="historyDay" aria-label="Filter hari transaksi delivery">
+                <option value="">Semua Hari</option>
+                <option value="0">Senin</option>
+                <option value="1">Selasa</option>
+                <option value="2">Rabu</option>
+                <option value="3">Kamis</option>
+                <option value="4">Jumat</option>
+                <option value="5">Sabtu</option>
+                <option value="6">Minggu</option>
+              </select>
+              <select id="historyMonth" aria-label="Filter bulan transaksi delivery">
+                <option value="">Semua Bulan</option>
+                <option value="1">Januari</option>
+                <option value="2">Februari</option>
+                <option value="3">Maret</option>
+                <option value="4">April</option>
+                <option value="5">Mei</option>
+                <option value="6">Juni</option>
+                <option value="7">Juli</option>
+                <option value="8">Agustus</option>
+                <option value="9">September</option>
+                <option value="10">Oktober</option>
+                <option value="11">November</option>
+                <option value="12">Desember</option>
+              </select>
+              <select id="historyYear" aria-label="Filter tahun transaksi delivery"><option value="">Semua Tahun</option></select>
+              <button id="historyRefreshButton" class="btn btn-secondary btn-small" type="button">Tampilkan</button>
+            </div>
+          </div>
+          <div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0">
+            <article class="stat"><span class="stat-label">Filter aktif</span><strong id="historyFilterLabel" class="stat-value">Semua</strong></article>
+            <article class="stat"><span class="stat-label">Transaksi selesai</span><strong id="historyTransactionCount" class="stat-value">—</strong></article>
+            <article class="stat"><span class="stat-label">Total penjualan</span><strong id="historyTotalSales" class="stat-value">—</strong></article>
+          </div>
+          <section class="panel trend-panel" aria-labelledby="trendTitle">
+            <div class="trend-controls">
+              <div><h3 id="trendTitle">Grafik Tren Penjualan Delivery</h3></div>
+              <div class="trend-mode" role="group" aria-label="Mode grafik tren">
+                <button id="trendDateButton" class="tab active" type="button" data-trend-mode="date">Per Tanggal</button>
+                <button id="trendMonthButton" class="tab" type="button" data-trend-mode="month">Per Bulan</button>
+              </div>
+            </div>
+            <p id="trendSummary" class="trend-summary" role="status">Menyiapkan grafik tren penjualan...</p>
+            <div class="trend-chart-wrap"><canvas id="deliveryTrendChart" aria-label="Grafik tren penjualan delivery"></canvas></div>
+          </section>
+          <div class="table-wrap" style="margin-bottom:12px">
+            <table><thead><tr><th>Bulan</th><th>Jumlah transaksi</th><th>Total penjualan</th></tr></thead><tbody id="historyMonthlyBody"><tr><td class="loading" colspan="3">Memuat ringkasan bulanan...</td></tr></tbody></table>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Pesanan</th><th>Pelanggan</th><th>Alamat</th><th>Item</th><th>Status</th><th>Pembayaran</th><th>Total</th></tr></thead><tbody id="historyBody"><tr><td class="loading" colspan="8">Memuat riwayat delivery...</td></tr></tbody></table></div>
+        </section>
+      </section>
+
       <section id="panel-couriers" class="tab-panel" hidden>
         <div class="courier-admin">
           <section class="panel" aria-labelledby="courierAccessFormTitle">
@@ -388,9 +488,63 @@
             <div id="courierAccountsList" class="courier-admin-list"><div class="empty">Memuat akun...</div></div>
             <p id="courierListStatus" class="form-status" role="status" aria-live="polite"></p>
           </section>
+          <section class="panel" aria-labelledby="cashierAccessFormTitle">
+            <div class="panel-heading"><div><h2 id="cashierAccessFormTitle">Kelola akun Kasir</h2><p class="panel-note">Nama dan kode Kasir disimpan ter-hash; persetujuan login tetap di Owner.</p></div></div>
+            <form id="cashierAccessForm" class="form-grid">
+              <div class="field"><label for="accessCashierName">Nama Kasir</label><input id="accessCashierName" maxlength="100" required /></div>
+              <div class="field"><label for="accessCashierCode">Kode akses (minimal 8 karakter)</label><input id="accessCashierCode" type="password" minlength="8" maxlength="128" required /></div>
+              <button id="saveCashierButton" class="btn btn-primary" type="submit">Simpan akses Kasir</button>
+              <p id="cashierAccessStatus" class="form-status" role="status" aria-live="polite"></p>
+            </form>
+            <h3 class="subsection-title" style="margin-top:18px">Permintaan Kasir</h3>
+            <div id="cashierRequestsList" class="courier-admin-list"><div class="empty">Memuat permintaan Kasir...</div></div>
+            <h3 class="subsection-title" style="margin-top:18px">Akun Kasir</h3>
+            <div id="cashierAccountsList" class="courier-admin-list"><div class="empty">Memuat akun Kasir...</div></div>
+            <p id="cashierListStatus" class="form-status" role="status" aria-live="polite"></p>
+          </section>
         </div>
       </section>
     </div>
+
+    <section id="cashierView" hidden>
+      <div class="panel-heading"><div><h2>Kasir · Tambah Pelanggan &amp; Pesanan</h2><p class="panel-note">Kasir hanya dapat menambah pelanggan baru dan membuat pesanan delivery baru.</p></div></div>
+      <div class="layout">
+        <section class="panel" aria-labelledby="cashierCustomerTitle">
+          <h2 id="cashierCustomerTitle">Tambah pelanggan baru</h2>
+          <form id="cashierCustomerForm" class="form-grid two-col" style="margin-top:13px">
+            <div class="field"><label for="cashierFullName">Nama lengkap</label><input id="cashierFullName" maxlength="100" required /></div>
+            <div class="field"><label for="cashierPhone">Nomor telepon</label><input id="cashierPhone" maxlength="15" required /></div>
+            <div class="field wide"><label for="cashierAddress">Alamat lengkap</label><textarea id="cashierAddress" maxlength="255" required></textarea></div>
+            <div class="field wide"><label for="cashierZone">Zona &amp; Tarif Ongkir</label><select id="cashierZone" required><option value="">Pilih zona</option></select></div>
+            <div class="field"><label for="cashierLongitude">Longitude</label><input id="cashierLongitude" type="number" min="-180" max="180" step="any" required /></div>
+            <div class="field"><label for="cashierLatitude">Latitude</label><input id="cashierLatitude" type="number" min="-90" max="90" step="any" required /></div>
+            <div class="wide"><button id="cashierCustomerSubmit" class="btn btn-primary" type="submit">Simpan pelanggan</button><p id="cashierCustomerStatus" class="form-status" role="status"></p></div>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="cashierOrderTitle">
+          <h2 id="cashierOrderTitle">Buat pesanan baru</h2>
+          <form id="cashierOrderForm" class="form-grid" style="margin-top:13px">
+            <div class="field"><label for="cashierOrderCustomer">Pelanggan</label><select id="cashierOrderCustomer" required><option value="">Pilih pelanggan</option></select></div>
+            <div class="field"><label for="cashierOrderProduct">Produk</label><select id="cashierOrderProduct"><option value="">Pilih produk</option></select></div>
+            <div class="field-row"><div class="field"><label for="cashierOrderQuantity">Kuantitas</label><input id="cashierOrderQuantity" type="number" min="1" max="10000" value="1" /></div><button id="cashierAddItemButton" class="btn btn-secondary" type="button" style="align-self:end">Tambah item</button></div>
+            <div class="field"><label>Item pesanan</label><ul id="cashierCartItems" class="cart"><li class="cart-empty">Belum ada item.</li></ul></div>
+            <div><button id="cashierOrderSubmit" class="btn btn-primary" type="submit">Buat pesanan</button><p id="cashierOrderStatus" class="form-status" role="status"></p></div>
+          </form>
+        </section>
+      </div>
+      <section class="panel" style="margin-top:16px" aria-labelledby="cashierOrdersTitle">
+        <div class="panel-heading">
+          <div><h2 id="cashierOrdersTitle">Daftar Pesanan Terinput</h2><p class="panel-note">Cek pesanan, item, pelanggan, dan ubah status Packing atau Terkirim.</p></div>
+          <button id="cashierOrdersRefreshButton" class="btn btn-secondary btn-small" type="button">Muat ulang</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Pesanan</th><th>Pelanggan</th><th>Item &amp; Jumlah</th><th>Status saat ini</th><th>Ubah status</th></tr></thead>
+            <tbody id="cashierOrdersBody"><tr><td class="loading" colspan="5">Memuat pesanan...</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
 
     <section id="courierView" hidden>
       <div class="panel-heading"><div><h2>Rute &amp; pengantaran</h2><p class="panel-note">Alamat pelanggan, titik peta, dan pesanan yang masih perlu dituntaskan.</p></div><button id="courierRefreshButton" class="btn btn-secondary" type="button">Muat ulang</button></div>
@@ -415,6 +569,7 @@
   </main>
 
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script async defer src="https://accounts.google.com/gsi/client"></script>
   <script>
     const API = '/api';
@@ -423,7 +578,8 @@
       zones: [], customers: [], products: [], productImages: {}, productImagesError: '', orders: [], cart: [],
       editingCustomerId: null, editingProductId: null, editingOrderId: null, editingOrderType: 'DELIVERY',
       map: null, markerLayer: null, currentUser: null, authConfig: null,
-      courierRequestToken: null, courierRequestExpiresAt: 0, courierPollTimer: null, sessionHeartbeat: null
+      courierRequestToken: null, courierRequestExpiresAt: 0, courierPollTimer: null, sessionHeartbeat: null,
+      cashierCart: [], trendMode: 'date', deliveryChart: null
     };
     const DELIVERY_LABELS = { PENDING: 'Packing', DELIVERED: 'Terkirim', CANCELLED: 'Batal' };
     const COURIER_DELIVERY_LABELS = { PENDING: 'Packing', DELIVERED: 'Terima', CANCELLED: 'Batal' };
@@ -535,6 +691,94 @@
           '<td><span class="badge">' + escapeHtml(customer.customer_type || '—') + '</span></td>' +
           '<td><div class="row-actions"><button class="btn btn-secondary btn-small" type="button" data-action="edit-customer" data-id="' + id + '">Edit</button><button class="btn btn-danger btn-small" type="button" data-action="delete-customer" data-id="' + id + '">Hapus</button></div></td></tr>';
       }).join('');
+    }
+    function formatTrendPeriod(period, mode) {
+      const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+      if (!period) return '—';
+      if (mode === 'month') {
+        const parts = String(period).split('-');
+        return parts.length === 2 ? monthNames[Number(parts[1]) - 1] + ' ' + parts[0] : String(period);
+      }
+      const date = new Date(String(period) + 'T00:00:00');
+      return Number.isNaN(date.getTime())
+        ? String(period)
+        : date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+    function renderDeliveryTrend(points) {
+      const canvas = $('deliveryTrendChart');
+      const rows = Array.isArray(points) ? points : [];
+      const labels = rows.map(function (row) { return formatTrendPeriod(row.period, state.trendMode); });
+      const sales = rows.map(function (row) { return Number(row.total_sales || 0); });
+      const counts = rows.map(function (row) { return Number(row.transaction_count || 0); });
+      if (!window.Chart) {
+        $('trendSummary').textContent = 'Pustaka grafik belum siap. Ringkasan tetap tersedia pada tabel.';
+        return;
+      }
+      if (state.deliveryChart) state.deliveryChart.destroy();
+      if (!rows.length) {
+        state.deliveryChart = null;
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        $('trendSummary').textContent = 'Belum ada transaksi delivery yang cocok dengan filter ini.';
+        return;
+      }
+      let bestIndex = 0;
+      sales.forEach(function (value, index) { if (value > sales[bestIndex]) bestIndex = index; });
+      $('trendSummary').textContent =
+        'Penjualan tertinggi: ' + labels[bestIndex] + ' · ' +
+        money(sales[bestIndex]) + ' dari ' + counts[bestIndex].toLocaleString('id-ID') + ' transaksi.';
+      state.deliveryChart = new Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Penjualan delivery (Rp)',
+            data: sales,
+            backgroundColor: '#FFB7B2',
+            borderColor: '#E08E89',
+            borderWidth: 1,
+            borderRadius: 8,
+            hoverBackgroundColor: '#FFA49E'
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          font: { family: 'Quicksand' },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: function (context) {
+                  const index = context.dataIndex;
+                  return 'Rp ' + sales[index].toLocaleString('id-ID') + ' · ' +
+                    counts[index].toLocaleString('id-ID') + ' transaksi';
+                }
+              }
+            }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: '#806b75', font: { family: 'Quicksand' } } },
+            y: {
+              beginAtZero: true,
+              ticks: {
+                color: '#806b75',
+                font: { family: 'Quicksand' },
+                callback: function (value) { return 'Rp ' + Number(value).toLocaleString('id-ID'); }
+              }
+            }
+          }
+        }
+      });
+    }
+    async function loadDeliveryTrend(suffix) {
+      try {
+        const separator = suffix && suffix.indexOf('?') === 0 ? '&' : '?';
+        const result = await request(API + '/orders/delivery-trend' + suffix + (suffix ? separator : '?') + 'mode=' + state.trendMode);
+        renderDeliveryTrend(result.data && result.data.points);
+      } catch (error) {
+        $('trendSummary').textContent = 'Grafik gagal dimuat: ' + error.message;
+      }
     }
     function loadProductImages() {
       try {
@@ -691,6 +935,7 @@
         return '<option value="' + escapeHtml(product.product_id) + '">' + escapeHtml(product.product_name) + ' · ' + escapeHtml(money(product.price)) + '</option>';
       }).join('');
       if (state.products.some(function (product) { return String(product.product_id) === oldProduct; })) productSelect.value = oldProduct;
+      renderCashierOptions();
     }
     function renderCart() {
       const list = $('cartItems');
@@ -818,6 +1063,44 @@
         showStatus('courierListStatus', error.message, 'error');
       }
     }
+    function renderCashierManagement(data) {
+      const requests = Array.isArray(data.requests) ? data.requests : [];
+      const cashiers = Array.isArray(data.cashiers) ? data.cashiers : [];
+      $('cashierRequestsList').innerHTML = requests.length ? requests.map(function (item) {
+        return '<article class="access-card request-card"><div class="access-card-top"><div><strong>' + escapeHtml(item.cashier_name) + '</strong>' +
+          '<p>Meminta login · ' + escapeHtml(new Date(item.requested_at).toLocaleString('id-ID')) + '</p></div><span class="badge">Menunggu</span></div>' +
+          '<div class="actions"><button class="btn btn-primary btn-small" type="button" data-action="approve-cashier-request" data-id="' + escapeHtml(item.request_id) + '">Setujui</button>' +
+          '<button class="btn btn-danger btn-small" type="button" data-action="reject-cashier-request" data-id="' + escapeHtml(item.request_id) + '">Tolak</button></div></article>';
+      }).join('') : '<div class="empty">Tidak ada permintaan login Kasir yang menunggu persetujuan.</div>';
+      $('cashierAccountsList').innerHTML = cashiers.length ? cashiers.map(function (cashier) {
+        const active = Boolean(Number(cashier.is_active));
+        return '<article class="access-card"><div class="access-card-top"><div><strong>' + escapeHtml(cashier.display_name) + '</strong>' +
+          '<p>Akun ' + (active ? 'aktif' : 'nonaktif') + ' · dibuat ' + escapeHtml(new Date(cashier.created_at).toLocaleDateString('id-ID')) + '</p></div>' +
+          '<span class="badge' + (active ? ' status-paid' : ' status-cancelled') + '">' + (active ? 'Aktif' : 'Nonaktif') + '</span></div>' +
+          '<details><summary>Ubah nama, kode, atau status</summary>' +
+          '<form data-action="update-cashier" data-id="' + escapeHtml(cashier.user_id) + '">' +
+          '<div class="field"><label>Nama Kasir</label><input name="name" maxlength="100" value="' + escapeHtml(cashier.display_name) + '" required /></div>' +
+          '<div class="field"><label>Kode akses baru (kosongkan untuk tetap)</label><input name="access_code" type="password" minlength="8" maxlength="128" autocomplete="new-password" /></div>' +
+          '<label><input name="is_active" type="checkbox" style="width:auto;min-height:auto" ' + (active ? 'checked' : '') + ' /> Akses aktif</label>' +
+          '<button class="btn btn-secondary btn-small" type="submit">Simpan perubahan</button></form></details></article>';
+      }).join('') : '<div class="empty">Belum ada akun Kasir.</div>';
+    }
+    async function loadCashierManagement() {
+      $('cashierRequestsList').innerHTML = '<div class="loading">Memuat permintaan Kasir...</div>';
+      $('cashierAccountsList').innerHTML = '<div class="loading">Memuat akun Kasir...</div>';
+      try {
+        const result = await request(API + '/auth/cashiers');
+        if (!result.data || !Array.isArray(result.data.cashiers) || !Array.isArray(result.data.requests)) {
+          throw new Error('Format respons akses Kasir tidak sesuai.');
+        }
+        renderCashierManagement(result.data);
+        showStatus('cashierListStatus', '', '');
+      } catch (error) {
+        $('cashierRequestsList').innerHTML = '<div class="empty"><strong>Gagal memuat permintaan</strong>' + escapeHtml(error.message) + '</div>';
+        $('cashierAccountsList').innerHTML = '<div class="empty">Data akun tidak tersedia.</div>';
+        showStatus('cashierListStatus', error.message, 'error');
+      }
+    }
     async function loadResource(key, endpoint, bodyId, columns, render) {
       const body = $(bodyId);
       body.innerHTML = '<tr><td class="loading" colspan="' + columns + '">Memuat data...</td></tr>';
@@ -853,17 +1136,25 @@
         setConnection(false, 'Database tidak terhubung');
         setNotice(error.message + ' Periksa konfigurasi database di berkas .env.');
       });
-      const results = await Promise.allSettled([
+      const role = state.currentUser && state.currentUser.role;
+      const tasks = [
         loadZones(),
         loadResource('customers', '/customers', 'customersBody', 8, renderCustomers),
-        loadResource('orders', '/orders', 'ordersBody', 8, renderOrders),
         loadResource('products', '/products', 'productsBody', 5, renderProducts)
-      ]);
+      ];
+      if (role === 'OWNER' || role === 'COURIER') {
+        tasks.push(loadResource('orders', '/orders', 'ordersBody', 8, renderOrders));
+      }
+      if (role === 'CASHIER') {
+        tasks.push(loadResource('orders', '/orders', 'cashierOrdersBody', 5, renderCashierOrders));
+      }
+      const results = await Promise.allSettled(tasks);
       await healthPromise;
       renderSelectOptions();
       renderCustomers();
       renderCart();
       renderCourier();
+      if (role === 'CASHIER') renderCashierOrders();
       updateSummary();
       const failed = results.filter(function (result) { return result.status === 'rejected'; });
       if (failed.length && $('globalNotice').hidden) {
@@ -877,6 +1168,135 @@
       await loadAll();
       if (state.map) {
         setTimeout(function () { state.map.invalidateSize(); }, 50);
+      }
+    }
+    function renderCashierOptions() {
+      $('cashierZone').innerHTML = '<option value="">Pilih zona</option>' + state.zones.map(function (zone) {
+        return '<option value="' + escapeHtml(zone.zone_id) + '">' +
+          escapeHtml(zone.zone_name + ' (' + zone.distance_category + ') — ' + money(zone.delivery_fee)) +
+          '</option>';
+      }).join('');
+      $('cashierOrderCustomer').innerHTML = '<option value="">Pilih pelanggan</option>' + state.customers.map(function (customer) {
+        return '<option value="' + escapeHtml(customer.customer_id) + '">' + escapeHtml(customer.full_name) + '</option>';
+      }).join('');
+      $('cashierOrderProduct').innerHTML = '<option value="">Pilih produk</option>' + state.products.map(function (product) {
+        return '<option value="' + escapeHtml(product.product_id) + '">' +
+          escapeHtml(product.product_name + ' · ' + money(product.price)) + '</option>';
+      }).join('');
+    }
+    function renderCashierCart() {
+      const list = $('cashierCartItems');
+      if (!state.cashierCart.length) {
+        list.innerHTML = '<li class="cart-empty">Belum ada item.</li>';
+        return;
+      }
+      list.innerHTML = state.cashierCart.map(function (item, index) {
+        const product = state.products.find(function (entry) { return String(entry.product_id) === String(item.product_id); });
+        return '<li class="cart-item"><span>' + escapeHtml(product ? product.product_name : 'Produk') +
+          ' × ' + item.quantity + '</span><button class="btn btn-danger btn-small" type="button" data-cashier-remove="' +
+          index + '">Hapus</button></li>';
+      }).join('');
+    }
+    function renderCashierOrders() {
+      const body = $('cashierOrdersBody');
+      if (!state.orders.length) {
+        body.innerHTML = '<tr><td colspan="5"><div class="empty"><strong>Belum ada pesanan</strong>Pesanan yang dibuat akan tampil di sini.</div></td></tr>';
+        return;
+      }
+      body.innerHTML = state.orders.map(function (order) {
+        const status = order.delivery_status || 'PENDING';
+        const items = (Array.isArray(order.items) ? order.items : []).map(function (item) {
+          return escapeHtml(item.product_name || ('Produk #' + item.product_id)) + ' × ' + escapeHtml(item.quantity);
+        }).join(', ');
+        const statusLabel = status === 'DELIVERED' ? 'Terkirim' : status === 'CANCELLED' ? 'Batal' : 'Packing';
+        const currentCss = status === 'DELIVERED' ? ' status-delivered' : status === 'CANCELLED' ? ' status-cancelled' : ' status-packing';
+        const options =
+          '<option value="PENDING"' + (status === 'PENDING' ? ' selected' : '') + '>Packing</option>' +
+          '<option value="DELIVERED"' + (status === 'DELIVERED' ? ' selected' : '') + '>Terkirim</option>';
+        return '<tr><td class="primary-text">#' + escapeHtml(order.order_id) + '</td>' +
+          '<td>' + escapeHtml(order.customer_name || ('Pelanggan #' + order.customer_id)) + '</td>' +
+          '<td>' + (items || 'Tidak ada item') + '</td>' +
+          '<td><span class="badge' + currentCss + '">' + escapeHtml(statusLabel) + '</span></td>' +
+          '<td><select class="status-select" aria-label="Ubah status pesanan ' + escapeHtml(order.order_id) + '" data-action="cashier-update-status" data-id="' + escapeHtml(order.order_id) + '"' +
+          (status === 'CANCELLED' ? ' disabled' : '') + '>' + options + '</select></td></tr>';
+      }).join('');
+    }
+    async function loadDeliveryHistory() {
+      const dayNames = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+      const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+      const day = $('historyDay').value;
+      const month = $('historyMonth').value;
+      const year = $('historyYear').value;
+      const params = new URLSearchParams();
+      if (day !== '') params.set('day', day);
+      if (month !== '') params.set('month', month);
+      if (year !== '') params.set('year', year);
+      const suffix = params.toString() ? '?' + params.toString() : '';
+      $('historyBody').innerHTML = '<tr><td class="loading" colspan="8">Memuat riwayat delivery...</td></tr>';
+      $('historyMonthlyBody').innerHTML = '<tr><td class="loading" colspan="3">Memuat ringkasan bulanan...</td></tr>';
+      try {
+        const [historyResult, summaryResult] = await Promise.all([
+          request(API + '/orders/delivery-history' + suffix),
+          request(API + '/orders/delivery-summary' + suffix)
+        ]);
+        await loadDeliveryTrend(suffix);
+        const history = historyResult.data || [];
+        const summary = summaryResult.data || {};
+        const selectedParts = [];
+        if (day !== '') selectedParts.push(dayNames[Number(day)]);
+        if (month !== '') selectedParts.push(monthNames[Number(month) - 1]);
+        if (year !== '') selectedParts.push(year);
+        $('historyFilterLabel').textContent = selectedParts.length ? selectedParts.join(' · ') : 'Semua';
+        $('historyTransactionCount').textContent = Number(summary.transaction_count || 0).toLocaleString('id-ID');
+        $('historyTotalSales').textContent = money(summary.total_sales || 0);
+        const monthly = Array.isArray(summary.monthly) ? summary.monthly : [];
+        $('historyMonthlyBody').innerHTML = monthly.length
+          ? monthly.map(function (row) {
+              const parts = String(row.month || '').split('-');
+              const monthLabel = parts.length === 2
+                ? monthNames[Number(parts[1]) - 1] + ' ' + parts[0]
+                : escapeHtml(row.month);
+              return '<tr><td class="primary-text">' + escapeHtml(monthLabel) +
+                '</td><td>' + Number(row.transaction_count || 0).toLocaleString('id-ID') +
+                '</td><td class="money">' + escapeHtml(money(row.total_sales || 0)) + '</td></tr>';
+            }).join('')
+          : '<tr><td colspan="3"><div class="empty">Tidak ada ringkasan penjualan untuk filter ini.</div></td></tr>';
+        if (!history.length) {
+          $('historyBody').innerHTML = '<tr><td colspan="8"><div class="empty"><strong>Belum ada riwayat delivery</strong>Pesanan delivery untuk kombinasi filter ini belum tersedia.</div></td></tr>';
+          return;
+        }
+        $('historyBody').innerHTML = history.map(function (order) {
+          const date = order.order_date ? new Date(order.order_date).toLocaleDateString('id-ID') : '—';
+          const items = (order.items || []).map(function (item) {
+            return escapeHtml(item.product_name || ('Produk #' + item.product_id)) + ' × ' + escapeHtml(item.quantity);
+          }).join(', ');
+          return '<tr><td>' + escapeHtml(date) + '</td><td class="primary-text">#' + escapeHtml(order.order_id) +
+            '</td><td>' + escapeHtml(order.customer_name || ('Pelanggan #' + order.customer_id)) +
+            '</td><td>' + escapeHtml(order.customer_address || '—') +
+            '</td><td>' + (items || '—') + '</td><td>' + deliveryBadge(order.delivery_status, false) +
+            '</td><td>' + paymentBadge(order.payment_status) +
+            '</td><td class="money">' + escapeHtml(money(order.total_amount)) + '</td></tr>';
+        }).join('');
+      } catch (error) {
+        $('historyBody').innerHTML = '<tr><td colspan="8"><div class="empty"><strong>Gagal memuat riwayat</strong>' +
+          escapeHtml(error.message) + '</div></td></tr>';
+        setNotice(error.message);
+      }
+    }
+    async function loadDeliveryYears() {
+      const select = $('historyYear');
+      const previous = select.value;
+      try {
+        const result = await request(API + '/orders/delivery-years');
+        const years = Array.isArray(result.data) ? result.data : [];
+        select.innerHTML = '<option value="">Semua Tahun</option>' + years.map(function (row) {
+          const year = String(row.year);
+          return '<option value="' + escapeHtml(year) + '">' + escapeHtml(year) + '</option>';
+        }).join('');
+        if (years.some(function (row) { return String(row.year) === previous; })) select.value = previous;
+      } catch (error) {
+        select.innerHTML = '<option value="">Semua Tahun</option>';
+        setNotice(error.message);
       }
     }
     function setFormMode(titleId, submitId, cancelId, title, submitText, editing) {
@@ -955,35 +1375,74 @@
       if (image.complete && image.naturalWidth > 0) wrapper.classList.add('logo-ready');
     }
     function applyRole() {
-      const courier = state.currentUser && state.currentUser.role === 'COURIER';
-      $('ownerView').hidden = courier;
+      const role = state.currentUser && state.currentUser.role;
+      const courier = role === 'COURIER';
+      const cashier = role === 'CASHIER';
+      $('ownerView').hidden = !role || role !== 'OWNER';
       $('courierView').hidden = !courier;
-      $('subtitle').textContent = courier
+      $('cashierView').hidden = !cashier;
+      $('subtitle').textContent = role === 'COURIER'
         ? 'Lihat alamat rute serta tuntaskan pengiriman dan pembayaran.'
-        : 'Kelola pelanggan, pesanan, dan produk dalam satu tempat.';
-      $('ownerNav').hidden = courier;
+        : role === 'CASHIER'
+          ? 'Tambah pelanggan baru dan buat pesanan delivery.'
+          : 'Kelola pelanggan, pesanan, produk, dan laporan dalam satu tempat.';
+      $('ownerNav').hidden = role !== 'OWNER';
       if (courier) {
         renderCourier();
         if (state.map) setTimeout(function () { state.map.invalidateSize(); }, 50);
       }
+      if (cashier) renderCashierOptions();
     }
     function setLoginStatus(message, error) {
       $('loginStatus').textContent = message || '';
       $('loginStatus').classList.toggle('error', Boolean(error));
     }
+    function showOwnerResetPanel() {
+      document.querySelectorAll('[data-login-role]').forEach(function (button) {
+        const selected = button.dataset.loginRole === 'OWNER';
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-selected', selected ? 'true' : 'false');
+      });
+      $('ownerLoginForm').hidden = true;
+      $('courierLoginForm').hidden = true;
+      $('cashierLoginForm').hidden = true;
+      $('googleLoginBlock').hidden = true;
+      $('loginStatus').hidden = true;
+      $('ownerResetPanel').hidden = false;
+      $('resetRequestStep').hidden = false;
+      $('resetConfirmStep').hidden = true;
+      $('resetLocalCode').hidden = true;
+      $('resetEmail').value = $('ownerEmail').value.trim();
+      $('resetOtp').value = '';
+      $('resetNewPassword').value = '';
+      $('resetConfirmPassword').value = '';
+      setTimeout(function () { $('resetEmail').focus(); }, 0);
+    }
+    function closeOwnerResetPanel() {
+      $('ownerResetPanel').hidden = true;
+      $('loginStatus').hidden = false;
+      selectLoginRole('OWNER');
+    }
     function selectLoginRole(role) {
       const owner = role === 'OWNER';
+      const courier = role === 'COURIER';
+      const cashier = role === 'CASHIER';
       document.querySelectorAll('[data-login-role]').forEach(function (button) {
         const selected = button.dataset.loginRole === role;
         button.classList.toggle('active', selected);
         button.setAttribute('aria-selected', selected ? 'true' : 'false');
       });
       $('ownerLoginForm').hidden = !owner;
-      $('courierLoginForm').hidden = owner;
+      $('courierLoginForm').hidden = !courier;
+      $('cashierLoginForm').hidden = !cashier;
       $('googleLoginBlock').hidden = !owner || !(state.authConfig && (state.authConfig.googleClientId || state.authConfig.demoGoogleEnabled));
+      $('ownerResetPanel').hidden = true;
+      if (owner) $('loginStatus').hidden = false;
       setLoginStatus(owner
         ? (state.authConfig && !state.authConfig.ownerConfigured ? 'Akun Owner belum tersedia. Atur OWNER_EMAIL dan OWNER_PASSWORD pada .env, lalu mulai ulang server.' : '')
-        : 'Akses Kurir harus dibuat dan disetujui Owner sebelum login.', false);
+        : courier
+          ? 'Akses Kurir harus dibuat dan disetujui Owner sebelum login.'
+          : 'Akses Kasir harus dibuat dan disetujui Owner sebelum login.', false);
     }
     function showLogin(message) {
       state.currentUser = null;
@@ -993,6 +1452,7 @@
       $('loginView').hidden = false;
       $('ownerPassword').value = '';
       $('courierCode').value = '';
+      $('cashierCode').value = '';
       if (state.courierPollTimer) clearTimeout(state.courierPollTimer);
       state.courierPollTimer = null;
       state.courierRequestToken = null;
@@ -1001,7 +1461,8 @@
     }
     async function activateSession(user) {
       state.currentUser = user;
-      $('accountName').textContent = (user.role === 'COURIER' ? 'Kurir · ' : 'Owner · ') + (user.name || user.email || '');
+      const roleLabel = user.role === 'COURIER' ? 'Kurir · ' : user.role === 'CASHIER' ? 'Kasir · ' : 'Owner · ';
+      $('accountName').textContent = roleLabel + (user.name || user.email || '');
       $('loginView').hidden = true;
       $('dashboardRoot').hidden = false;
       if (state.sessionHeartbeat) clearInterval(state.sessionHeartbeat);
@@ -1026,7 +1487,11 @@
         });
       }
       await loadAll();
-      if (user.role === 'OWNER') await loadCourierManagement();
+      if (user.role === 'OWNER') {
+        await loadCourierManagement();
+        await loadCashierManagement();
+        await loadDeliveryYears();
+      }
     }
     function initializeGoogleSignIn(attempt) {
       const count = attempt || 0;
@@ -1102,6 +1567,34 @@
         }
         setLoginStatus('Menunggu persetujuan Owner. Email Owner dikirim jika SMTP aktif; permintaan juga muncul di panel Owner.', false);
         state.courierPollTimer = setTimeout(pollCourierApproval, 3000);
+      } catch (error) {
+        state.courierRequestToken = null;
+        setLoginStatus(error.message, true);
+      }
+    }
+    async function pollCashierApproval() {
+      const token = state.courierRequestToken;
+      if (!token) return;
+      if (Date.now() >= state.courierRequestExpiresAt) {
+        state.courierRequestToken = null;
+        setLoginStatus('Permintaan login kedaluwarsa. Ajukan kembali dengan nama dan kode akses.', true);
+        return;
+      }
+      try {
+        const result = await request(API + '/auth/cashier/requests/' + encodeURIComponent(token));
+        const approval = result.data && result.data.status;
+        if (approval === 'APPROVED') {
+          state.courierRequestToken = null;
+          await activateSession(result.data.user);
+          return;
+        }
+        if (approval === 'REJECTED') {
+          state.courierRequestToken = null;
+          setLoginStatus('Permintaan login ditolak atau akses Kasir telah dinonaktifkan.', true);
+          return;
+        }
+        setLoginStatus('Menunggu persetujuan Owner. Email Owner dikirim jika SMTP aktif; permintaan juga muncul di panel Owner.', false);
+        state.courierPollTimer = setTimeout(pollCashierApproval, 3000);
       } catch (error) {
         state.courierRequestToken = null;
         setLoginStatus(error.message, true);
@@ -1190,6 +1683,62 @@
     document.querySelectorAll('[data-login-role]').forEach(function (button) {
       button.addEventListener('click', function () { selectLoginRole(button.dataset.loginRole); });
     });
+    $('forgotPasswordButton').addEventListener('click', showOwnerResetPanel);
+    $('backToLoginButton').addEventListener('click', closeOwnerResetPanel);
+    $('forgotPasswordForm').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const button = $('sendResetCodeButton');
+      button.disabled = true;
+      button.textContent = 'Mengirim kode...';
+      try {
+        const result = await request(API + '/auth/owner/forgot-password', apiOptions('POST', {
+          email: $('resetEmail').value.trim()
+        }));
+        const delivery = result.data || {};
+        $('resetRequestStep').hidden = true;
+        $('resetConfirmStep').hidden = false;
+        $('resetLocalCode').hidden = delivery.delivery !== 'LOCAL_DEMO';
+        $('resetLocalCode').textContent = delivery.delivery === 'LOCAL_DEMO'
+          ? 'Kode reset demo lokal: ' + delivery.code
+          : '';
+        setLoginStatus(result.message, false);
+        $('loginStatus').hidden = false;
+        setTimeout(function () { $('resetOtp').focus(); }, 0);
+      } catch (error) {
+        setLoginStatus(error.message, true);
+        $('loginStatus').hidden = false;
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Kirim kode reset';
+      }
+    });
+    $('resetPasswordForm').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const button = $('saveResetPasswordButton');
+      button.disabled = true;
+      button.textContent = 'Menyimpan password...';
+      try {
+        const result = await request(API + '/auth/owner/reset-password', apiOptions('POST', {
+          email: $('resetEmail').value.trim(),
+          otp: $('resetOtp').value.trim(),
+          new_password: $('resetNewPassword').value,
+          confirm_password: $('resetConfirmPassword').value
+        }));
+        setLoginStatus(result.message, false);
+        $('loginStatus').hidden = false;
+        closeOwnerResetPanel();
+        $('ownerEmail').value = $('resetEmail').value.trim();
+        $('ownerPassword').value = '';
+        setLoginStatus(result.message, false);
+        setTimeout(function () { $('ownerPassword').focus(); }, 0);
+      } catch (error) {
+        setLoginStatus(error.message, true);
+        $('loginStatus').hidden = false;
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Simpan password baru';
+      }
+    });
     $('ownerLoginForm').addEventListener('submit', async function (event) {
       event.preventDefault();
       const button = $('ownerLoginButton');
@@ -1224,6 +1773,121 @@
         state.courierPollTimer = setTimeout(pollCourierApproval, 2000);
       } catch (error) {
         setLoginStatus(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $('cashierLoginForm').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const button = $('cashierLoginButton');
+      button.disabled = true;
+      setLoginStatus('Mengirim permintaan persetujuan ke Owner...', false);
+      try {
+        const result = await request(API + '/auth/cashier/requests', apiOptions('POST', {
+          name: $('cashierName').value.trim(),
+          access_code: $('cashierCode').value
+        }));
+        state.courierRequestToken = result.data.requestToken;
+        state.courierRequestExpiresAt = Date.now() + Number(result.data.expiresInSeconds || 0) * 1000;
+        const notification = result.data.notification;
+        setLoginStatus(result.message + ' ' + (notification && notification.sent ? 'Email Owner berhasil dikirim.' : notification && notification.reason ? notification.reason : ''), false);
+        state.courierPollTimer = setTimeout(pollCashierApproval, 2000);
+      } catch (error) {
+        setLoginStatus(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $('cashierCustomerForm').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const button = $('cashierCustomerSubmit');
+      button.disabled = true;
+      showStatus('cashierCustomerStatus', 'Menyimpan pelanggan...', '');
+      try {
+        await request(API + '/customers', apiOptions('POST', {
+          full_name: $('cashierFullName').value.trim(),
+          phone_number: $('cashierPhone').value.trim(),
+          address: $('cashierAddress').value.trim(),
+          zone_id: $('cashierZone').value || null,
+          customer_type: 'NEW',
+          distance_km: null,
+          location: {
+            type: 'Point',
+            coordinates: [Number($('cashierLongitude').value), Number($('cashierLatitude').value)]
+          }
+        }));
+        $('cashierCustomerForm').reset();
+        showStatus('cashierCustomerStatus', 'Pelanggan baru berhasil ditambahkan.', 'success');
+        await loadResourceAfterChange();
+        renderCashierOptions();
+      } catch (error) {
+        showStatus('cashierCustomerStatus', error.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $('cashierAddItemButton').addEventListener('click', function () {
+      const productId = $('cashierOrderProduct').value;
+      const quantity = Number($('cashierOrderQuantity').value);
+      if (!productId) {
+        showStatus('cashierOrderStatus', 'Pilih produk terlebih dahulu.', 'error');
+        return;
+      }
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) {
+        showStatus('cashierOrderStatus', 'Kuantitas tidak valid.', 'error');
+        return;
+      }
+      const existing = state.cashierCart.find(function (item) { return String(item.product_id) === String(productId); });
+      if (existing) existing.quantity += quantity;
+      else state.cashierCart.push({ product_id: Number(productId), quantity: quantity });
+      renderCashierCart();
+      showStatus('cashierOrderStatus', '', '');
+    });
+    $('cashierCartItems').addEventListener('click', function (event) {
+      const button = event.target.closest('button[data-cashier-remove]');
+      if (!button) return;
+      state.cashierCart.splice(Number(button.dataset.cashierRemove), 1);
+      renderCashierCart();
+    });
+    $('cashierOrdersBody').addEventListener('change', async function (event) {
+      const select = event.target.closest('select[data-action="cashier-update-status"]');
+      if (!select) return;
+      const order = state.orders.find(function (item) { return String(item.order_id) === String(select.dataset.id); });
+      if (!order || !['PENDING', 'DELIVERED'].includes(select.value)) return;
+      const previous = order.delivery_status || 'PENDING';
+      select.disabled = true;
+      try {
+        await request(API + '/orders/' + encodeURIComponent(select.dataset.id) + '/status',
+          apiOptions('PATCH', { delivery_status: select.value }));
+        await loadResourceAfterChange();
+      } catch (error) {
+        setNotice(error.message);
+        select.value = previous;
+        select.disabled = false;
+      }
+    });
+    $('cashierOrderForm').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (!state.cashierCart.length) {
+        showStatus('cashierOrderStatus', 'Tambahkan minimal satu item pesanan.', 'error');
+        return;
+      }
+      const button = $('cashierOrderSubmit');
+      button.disabled = true;
+      showStatus('cashierOrderStatus', 'Membuat pesanan delivery...', '');
+      try {
+        await request(API + '/orders', apiOptions('POST', {
+          customer_id: $('cashierOrderCustomer').value,
+          order_type: 'DELIVERY',
+          items: state.cashierCart
+        }));
+        state.cashierCart = [];
+        $('cashierOrderForm').reset();
+        renderCashierCart();
+        showStatus('cashierOrderStatus', 'Pesanan delivery berhasil dibuat.', 'success');
+        await loadResourceAfterChange();
+      } catch (error) {
+        showStatus('cashierOrderStatus', error.message, 'error');
       } finally {
         button.disabled = false;
       }
@@ -1273,6 +1937,62 @@
       }
     });
     $('refreshCouriersButton').addEventListener('click', loadCourierManagement);
+    $('cashierAccessForm').addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const button = $('saveCashierButton');
+      button.disabled = true;
+      showStatus('cashierAccessStatus', 'Menyimpan akses Kasir...', '');
+      try {
+        const result = await request(API + '/auth/cashiers', apiOptions('POST', {
+          name: $('accessCashierName').value.trim(),
+          access_code: $('accessCashierCode').value
+        }));
+        $('cashierAccessForm').reset();
+        showStatus('cashierAccessStatus', result.message, 'success');
+        await loadCashierManagement();
+      } catch (error) {
+        showStatus('cashierAccessStatus', error.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $('cashierRequestsList').addEventListener('click', async function (event) {
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      const decision = button.dataset.action === 'approve-cashier-request' ? 'APPROVED' : 'REJECTED';
+      button.disabled = true;
+      try {
+        const result = await request(
+          API + '/auth/courier-requests/' + encodeURIComponent(button.dataset.id) + '/decision',
+          apiOptions('POST', { decision: decision })
+        );
+        showStatus('cashierListStatus', result.message, 'success');
+        await loadCashierManagement();
+      } catch (error) {
+        showStatus('cashierListStatus', error.message, 'error');
+        button.disabled = false;
+      }
+    });
+    $('cashierAccountsList').addEventListener('submit', async function (event) {
+      const form = event.target.closest('form[data-action="update-cashier"]');
+      if (!form) return;
+      event.preventDefault();
+      const button = form.querySelector('button[type="submit"]');
+      const payload = {
+        name: form.elements.name.value.trim(),
+        is_active: form.elements.is_active.checked
+      };
+      if (form.elements.access_code.value) payload.access_code = form.elements.access_code.value;
+      button.disabled = true;
+      try {
+        const result = await request(API + '/auth/cashiers/' + encodeURIComponent(form.dataset.id), apiOptions('PATCH', payload));
+        showStatus('cashierListStatus', result.message, 'success');
+        await loadCashierManagement();
+      } catch (error) {
+        showStatus('cashierListStatus', error.message, 'error');
+        button.disabled = false;
+      }
+    });
     $('courierRequestsList').addEventListener('click', async function (event) {
       const button = event.target.closest('button[data-action]');
       if (!button) return;
@@ -1314,10 +2034,28 @@
       button.addEventListener('click', function () {
         document.querySelectorAll('.tab[data-tab]').forEach(function (tab) { tab.classList.toggle('active', tab === button); });
         document.querySelectorAll('.tab-panel').forEach(function (panel) { panel.hidden = panel.id !== 'panel-' + button.dataset.tab; });
+        if (button.dataset.tab === 'history') {
+          loadDeliveryYears();
+          loadDeliveryHistory();
+        }
+      });
+    });
+    $('historyRefreshButton').addEventListener('click', loadDeliveryHistory);
+    ['historyDay', 'historyMonth', 'historyYear'].forEach(function (id) {
+      $(id).addEventListener('change', loadDeliveryHistory);
+    });
+    document.querySelectorAll('[data-trend-mode]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        state.trendMode = button.dataset.trendMode;
+        document.querySelectorAll('[data-trend-mode]').forEach(function (item) {
+          item.classList.toggle('active', item === button);
+        });
+        loadDeliveryHistory();
       });
     });
     $('refreshAllButton').addEventListener('click', loadAll);
     $('courierRefreshButton').addEventListener('click', loadAll);
+    $('cashierOrdersRefreshButton').addEventListener('click', loadAll);
     $('customerSearch').addEventListener('input', renderCustomers);
     $('productSearch').addEventListener('input', renderProducts);
     $('customerCancel').addEventListener('click', function () { resetCustomerForm(); });

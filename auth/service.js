@@ -132,10 +132,11 @@ function requireOwner(req, res, next) {
 }
 
 function authorizeApi(req, res, next) {
+  const path = req.path || '';
   if (req.auth.role === 'OWNER') {
     if (
       req.method === 'PATCH' &&
-      /^\/orders\/\d+\/status$/.test(req.path) &&
+      /^\/orders\/\d+\/status$/.test(path) &&
       !['PENDING', 'DELIVERED'].includes(req.body && req.body.delivery_status)
     ) {
       return res.status(403).json({ status: 'error', message: 'Owner hanya dapat mengatur status Packing atau Terkirim.' });
@@ -143,16 +144,33 @@ function authorizeApi(req, res, next) {
     return next();
   }
 
-  if (req.method === 'GET' && ['/routes', '/customers', '/orders', '/products'].includes(req.path)) {
+  if (req.auth.role === 'CASHIER') {
+    if (
+      req.method === 'GET' &&
+      ['/routes', '/customers', '/products', '/orders'].includes(path)
+    ) return next();
+    if (
+      req.method === 'POST' &&
+      ['/customers', '/orders'].includes(path)
+    ) return next();
+    if (
+      req.method === 'PATCH' &&
+      /^\/orders\/\d+\/status$/.test(path) &&
+      ['PENDING', 'DELIVERED'].includes(req.body && req.body.delivery_status)
+    ) return next();
+    return res.status(403).json({ status: 'error', message: 'Akses Kasir dibatasi pada penambahan pelanggan dan pesanan baru.' });
+  }
+
+  if (req.method === 'GET' && ['/routes', '/customers', '/orders', '/products'].includes(path)) {
     return next();
   }
-  if (req.method === 'PATCH' && /^\/orders\/\d+\/status$/.test(req.path)) {
+  if (req.method === 'PATCH' && /^\/orders\/\d+\/status$/.test(path)) {
     if (['DELIVERED', 'CANCELLED'].includes(req.body && req.body.delivery_status)) return next();
     return res.status(403).json({ status: 'error', message: 'Kurir hanya dapat mengonfirmasi status Terima atau Batal.' });
   }
   if (
     req.method === 'PATCH' &&
-    /^\/orders\/\d+\/payment$/.test(req.path) &&
+    /^\/orders\/\d+\/payment$/.test(path) &&
     req.body && req.body.payment_status === 'PAID'
   ) {
     return next();
@@ -178,14 +196,22 @@ async function initializeAuth() {
 
   const passwordHash = await hashSecret(password);
   const displayName = String(process.env.OWNER_NAME || 'Owner Renara Route').trim().slice(0, 100);
-  await pool.query(
-    `INSERT INTO app_users (role, email, display_name, password_hash, is_active)
-     VALUES ('OWNER', ?, ?, ?, 1)
-     ON DUPLICATE KEY UPDATE role = 'OWNER', display_name = VALUES(display_name),
-       password_hash = VALUES(password_hash), access_code_hash = NULL,
-       name_key = NULL, is_active = 1`,
-    [email, displayName || 'Owner Renara Route', passwordHash]
+  const [owners] = await pool.query(
+    "SELECT user_id, password_hash FROM app_users WHERE role = 'OWNER' AND email = ? LIMIT 1",
+    [email]
   );
+  if (!owners.length) {
+    await pool.query(
+      `INSERT INTO app_users (role, email, display_name, password_hash, is_active)
+       VALUES ('OWNER', ?, ?, ?, 1)`,
+      [email, displayName || 'Owner Renara Route', passwordHash]
+    );
+  } else if (!owners[0].password_hash) {
+    await pool.query(
+      'UPDATE app_users SET password_hash = ?, display_name = ?, is_active = 1 WHERE user_id = ?',
+      [passwordHash, displayName || 'Owner Renara Route', owners[0].user_id]
+    );
+  }
 }
 
 async function revokeCurrentSession(req) {

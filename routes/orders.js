@@ -178,6 +178,187 @@ async function insertItems(connection, orderId, items) {
   }
 }
 
+function validFilterDay(value) {
+  return typeof value === 'string' && /^(0|1|2|3|4|5|6)$/.test(value);
+}
+
+function validFilterMonth(value) {
+  return typeof value === 'string' && /^([1-9]|1[0-2])$/.test(value);
+}
+
+function validFilterYear(value) {
+  return typeof value === 'string' && /^\d{4}$/.test(value);
+}
+
+function deliveryFilters(req) {
+  const day = typeof req.query.day === 'string' ? req.query.day.trim() : '';
+  const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+  const year = typeof req.query.year === 'string' ? req.query.year.trim() : '';
+  if (day && !validFilterDay(day)) throw new Error('Hari filter harus berisi nomor hari dari 0 sampai 6.');
+  if (month && !validFilterMonth(month)) throw new Error('Bulan filter harus berisi nomor bulan dari 1 sampai 12.');
+  if (year && !validFilterYear(year)) throw new Error('Tahun filter harus memakai format YYYY.');
+  return { day: day, month: month, year: year };
+}
+
+function appendDeliveryFilters(query, parameters, filters) {
+  if (filters.day) {
+    query += ' AND WEEKDAY(o.order_date) = ?';
+    parameters.push(Number(filters.day));
+  }
+  if (filters.month) {
+    query += ' AND MONTH(o.order_date) = ?';
+    parameters.push(Number(filters.month));
+  }
+  if (filters.year) {
+    query += ' AND YEAR(o.order_date) = ?';
+    parameters.push(Number(filters.year));
+  }
+  return query;
+}
+
+router.get('/delivery-summary', async (req, res) => {
+  try {
+    const filters = deliveryFilters(req);
+    const parameters = [];
+    let monthlyQuery =
+      `SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month,
+              COUNT(*) AS transaction_count,
+              SUM(o.total_amount) AS total_sales
+       FROM orders o
+       WHERE o.order_type = 'DELIVERY'
+         AND o.delivery_status = 'DELIVERED'`;
+    monthlyQuery = appendDeliveryFilters(monthlyQuery, parameters, filters);
+    monthlyQuery += ' GROUP BY DATE_FORMAT(o.order_date, "%Y-%m") ORDER BY month DESC';
+    const [monthly] = await pool.query(monthlyQuery, parameters);
+
+    const totalsParameters = [];
+    let totalsQuery =
+      `SELECT COUNT(*) AS transaction_count,
+              COALESCE(SUM(o.total_amount), 0) AS total_sales
+       FROM orders o
+       WHERE o.order_type = 'DELIVERY'
+         AND o.delivery_status = 'DELIVERED'`;
+    totalsQuery = appendDeliveryFilters(totalsQuery, totalsParameters, filters);
+    const [totals] = await pool.query(totalsQuery, totalsParameters);
+    res.json({
+      status: 'ok',
+      data: {
+        monthly: monthly,
+        transaction_count: totals[0] ? totals[0].transaction_count : 0,
+        total_sales: totals[0] ? totals[0].total_sales : 0
+      }
+    });
+  } catch (error) {
+    console.error('Gagal mengambil rekap penjualan delivery:', error);
+    const validation = String(error.message || '').includes('filter');
+    res.status(validation ? 400 : 500).json({
+      status: 'error',
+      message: validation ? error.message : 'Gagal mengambil rekap penjualan delivery.'
+    });
+  }
+});
+
+router.get('/delivery-years', async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT DISTINCT YEAR(o.order_date) AS year
+       FROM orders o
+       WHERE o.order_type = 'DELIVERY' AND o.order_date IS NOT NULL
+       ORDER BY year DESC`
+    );
+    res.json({ status: 'ok', data: rows });
+  } catch (error) {
+    console.error('Gagal mengambil tahun transaksi delivery:', error);
+    res.status(500).json({ status: 'error', message: 'Gagal mengambil pilihan tahun transaksi.' });
+  }
+});
+
+router.get('/delivery-trend', async (req, res) => {
+  try {
+    const filters = deliveryFilters(req);
+    const mode = req.query.mode === 'month' ? 'month' : 'date';
+    const parameters = [];
+    let query;
+    if (mode === 'month') {
+      query =
+        `SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS period,
+                COUNT(*) AS transaction_count,
+                SUM(o.total_amount) AS total_sales
+         FROM orders o
+         WHERE o.order_type = 'DELIVERY'
+           AND o.delivery_status = 'DELIVERED'`;
+      query = appendDeliveryFilters(query, parameters, filters);
+      query += ' GROUP BY DATE_FORMAT(o.order_date, "%Y-%m") ORDER BY period ASC';
+    } else {
+      query =
+        `SELECT DATE_FORMAT(o.order_date, '%Y-%m-%d') AS period,
+                COUNT(*) AS transaction_count,
+                SUM(o.total_amount) AS total_sales
+         FROM orders o
+         WHERE o.order_type = 'DELIVERY'
+           AND o.delivery_status = 'DELIVERED'`;
+      query = appendDeliveryFilters(query, parameters, filters);
+      query += ' GROUP BY DATE_FORMAT(o.order_date, "%Y-%m-%d") ORDER BY period ASC';
+    }
+    const [rows] = await pool.query(query, parameters);
+    res.json({ status: 'ok', data: { mode: mode, points: rows } });
+  } catch (error) {
+    console.error('Gagal mengambil tren penjualan delivery:', error);
+    const validation = String(error.message || '').includes('filter');
+    res.status(validation ? 400 : 500).json({
+      status: 'error',
+      message: validation ? error.message : 'Gagal mengambil tren penjualan delivery.'
+    });
+  }
+});
+
+router.get('/delivery-history', async (req, res) => {
+  try {
+    const filters = deliveryFilters(req);
+    let query =
+      `SELECT o.order_id, o.order_date, o.total_amount, o.delivery_status,
+              c.full_name AS customer_name, c.address AS customer_address,
+              ST_AsGeoJSON(c.location) AS customer_location,
+              COALESCE(op.payment_status, 'UNPAID') AS payment_status
+       FROM orders o
+       LEFT JOIN customers c ON c.customer_id = o.customer_id
+       LEFT JOIN order_payments op ON op.order_id = o.order_id
+       WHERE o.order_type = 'DELIVERY'`;
+    const parameters = [];
+    query = appendDeliveryFilters(query, parameters, filters);
+    query += ' ORDER BY o.order_date DESC, o.order_id DESC';
+    const [orders] = await pool.query(query, parameters);
+    if (!orders.length) {
+      return res.json({ status: 'ok', data: [] });
+    }
+    const orderIds = orders.map(function (order) { return order.order_id; });
+    const [items] = await pool.query(
+      `SELECT oi.order_id, oi.quantity, oi.subtotal, p.product_name
+       FROM order_items oi
+       LEFT JOIN products p ON p.product_id = oi.product_id
+       WHERE oi.order_id IN (?)`,
+      [orderIds]
+    );
+    const grouped = new Map();
+    items.forEach(function (item) {
+      const key = String(item.order_id);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(item);
+    });
+    orders.forEach(function (order) {
+      order.items = grouped.get(String(order.order_id)) || [];
+    });
+    res.json({ status: 'ok', data: orders });
+  } catch (error) {
+    console.error('Gagal mengambil riwayat transaksi delivery:', error);
+    const validation = String(error.message || '').includes('filter');
+    res.status(validation ? 400 : 500).json({
+      status: 'error',
+      message: validation ? error.message : 'Gagal mengambil riwayat transaksi delivery.'
+    });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     const orders = await loadOrderList(pool);
@@ -354,6 +535,16 @@ router.patch('/:id/status', async (req, res) => {
   if (!DELIVERY_STATUSES.has(status)) {
     return res.status(400).json({ status: 'error', message: 'Status harus PENDING, DELIVERED, atau CANCELLED.' });
   }
+  const role = req.auth && req.auth.role;
+  if (role === 'CASHIER' && !['PENDING', 'DELIVERED'].includes(status)) {
+    return res.status(403).json({ status: 'error', message: 'Kasir hanya dapat mengubah status menjadi Packing atau Terkirim.' });
+  }
+  if (role === 'COURIER' && !['DELIVERED', 'CANCELLED'].includes(status)) {
+    return res.status(403).json({ status: 'error', message: 'Kurir hanya dapat mengonfirmasi Terima atau Batal.' });
+  }
+  if (role === 'OWNER' && !['PENDING', 'DELIVERED'].includes(status)) {
+    return res.status(403).json({ status: 'error', message: 'Owner hanya dapat mengatur status Packing atau Terkirim.' });
+  }
   let connection;
   try {
     connection = await pool.getConnection();
@@ -367,7 +558,12 @@ router.patch('/:id/status', async (req, res) => {
       return res.status(404).json({ status: 'error', message: 'Pesanan tidak ditemukan.' });
     }
     const currentStatus = orders[0].delivery_status;
-    if (currentStatus !== status && currentStatus !== 'PENDING') {
+    const role = req.auth && req.auth.role;
+    if ((role === 'CASHIER' || role === 'OWNER') && currentStatus === 'CANCELLED') {
+      await connection.rollback();
+      return res.status(409).json({ status: 'error', message: 'Pesanan yang dibatalkan tidak dapat dikemas atau ditandai terkirim kembali.' });
+    }
+    if (role === 'COURIER' && currentStatus !== status && currentStatus !== 'PENDING') {
       await connection.rollback();
       return res.status(409).json({ status: 'error', message: 'Status pesanan ini sudah final dan tidak dapat diubah kembali.' });
     }

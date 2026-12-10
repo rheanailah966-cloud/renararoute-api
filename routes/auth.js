@@ -69,7 +69,7 @@ function smtpTransport() {
   });
 }
 
-async function notifyOwnerOfLoginRequest(courier, requestId) {
+async function notifyOwnerOfLoginRequest(staff, requestId) {
   const [owners] = await pool.query(
     "SELECT email FROM app_users WHERE role = 'OWNER' AND is_active = 1 ORDER BY user_id LIMIT 1"
   );
@@ -82,8 +82,9 @@ async function notifyOwnerOfLoginRequest(courier, requestId) {
   await transport.sendMail({
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to: ownerEmail,
-    subject: 'Permintaan login Kurir Renara Route',
-    text: courier.display_name + ' meminta akses Kurir. Konfirmasikan permintaan #' + requestId + ' pada panel Kelola Akses Kurir.'
+    subject: 'Permintaan login ' + (staff.role === 'CASHIER' ? 'Kasir' : 'Kurir') + ' Renara Route',
+    text: staff.display_name + ' meminta akses ' + (staff.role === 'CASHIER' ? 'Kasir' : 'Kurir') +
+      '. Konfirmasikan permintaan #' + requestId + ' pada panel Kelola Akses.'
   });
   return { sent: true };
 }
@@ -154,6 +155,162 @@ router.post('/owner/login', rateLimit, async (req, res) => {
     });
   } catch (error) {
     handleError(res, error, 'Login Owner gagal:');
+  }
+});
+
+router.post('/owner/forgot-password', rateLimit, async (req, res) => {
+  const email = auth.normalizeEmail(req.body && req.body.email);
+  if (!auth.isGmail(email)) {
+    return res.status(400).json({ status: 'error', message: 'Masukkan Gmail Owner yang valid.' });
+  }
+  try {
+    const [owners] = await pool.query(
+      "SELECT user_id, email, display_name FROM app_users WHERE role = 'OWNER' AND email = ? AND is_active = 1 LIMIT 1",
+      [email]
+    );
+    if (!owners.length) {
+      return res.status(404).json({ status: 'error', message: 'Gmail tersebut tidak terdaftar sebagai Owner Renara Route.' });
+    }
+
+    const otp = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const otpHash = auth.hashToken(otp);
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query(
+        `UPDATE owner_password_resets SET used_at = UTC_TIMESTAMP()
+         WHERE owner_user_id = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()`,
+        [owners[0].user_id]
+      );
+      await connection.query(
+        `INSERT INTO owner_password_resets
+          (owner_user_id, otp_hash, expires_at)
+         VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE))`,
+        [owners[0].user_id, otpHash]
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    const transport = smtpTransport();
+    if (transport) {
+      try {
+        await transport.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+          to: email,
+          subject: 'Kode reset password Owner Renara Route',
+          text: 'Kode reset password Owner Renara Route Anda adalah ' + otp + '. Kode berlaku selama 15 menit.'
+        });
+        return res.json({
+          status: 'ok',
+          message: 'Kode reset telah dikirim ke Gmail Owner.',
+          data: { expiresInSeconds: 15 * 60, delivery: 'EMAIL' }
+        });
+      } catch (emailError) {
+        console.error('Pengiriman kode reset password gagal:', emailError);
+      }
+    }
+
+    if (isLoopback(req)) {
+      return res.json({
+        status: 'ok',
+        message: 'SMTP belum tersedia atau gagal dikirim. Gunakan kode demo lokal untuk menyelesaikan reset.',
+        data: { expiresInSeconds: 15 * 60, delivery: 'LOCAL_DEMO', code: otp }
+      });
+    }
+
+    res.json({
+      status: 'ok',
+      message: 'Permintaan reset diproses, tetapi SMTP belum dikonfigurasi dan pengiriman lokal tidak diizinkan.',
+      data: { expiresInSeconds: 15 * 60, delivery: 'UNAVAILABLE' }
+    });
+  } catch (error) {
+    handleError(res, error, 'Permintaan reset password gagal:');
+  }
+});
+
+router.post('/owner/reset-password', rateLimit, async (req, res) => {
+  const email = auth.normalizeEmail(req.body && req.body.email);
+  const otpValue = req.body && req.body.otp;
+  const otp = typeof otpValue === 'number'
+    ? String(otpValue).padStart(6, '0')
+    : typeof otpValue === 'string'
+      ? otpValue.trim()
+      : '';
+  const newPassword = req.body && req.body.new_password;
+  const confirmPassword = req.body && req.body.confirm_password;
+
+  if (!auth.isGmail(email)) {
+    return res.status(400).json({ status: 'error', message: 'Gmail Owner tidak valid.' });
+  }
+  if (!/^\d{6}$/.test(otp)) {
+    return res.status(400).json({ status: 'error', message: 'Kode verifikasi harus terdiri dari 6 digit.' });
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 12 || newPassword.length > 256) {
+    return res.status(400).json({ status: 'error', message: 'Password baru harus terdiri dari 12 sampai 256 karakter.' });
+  }
+  if (newPassword !== confirmPassword) {
+    return res.status(400).json({ status: 'error', message: 'Konfirmasi password baru tidak sama.' });
+  }
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [owners] = await connection.query(
+      "SELECT user_id FROM app_users WHERE role = 'OWNER' AND email = ? AND is_active = 1 LIMIT 1",
+      [email]
+    );
+    if (!owners.length) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', message: 'Gmail Owner tidak ditemukan.' });
+    }
+
+    const [resets] = await connection.query(
+      `SELECT reset_id
+       FROM owner_password_resets
+       WHERE owner_user_id = ? AND otp_hash = ? AND used_at IS NULL
+         AND expires_at > UTC_TIMESTAMP()
+       ORDER BY reset_id DESC
+       LIMIT 1
+       FOR UPDATE`,
+      [owners[0].user_id, auth.hashToken(otp)]
+    );
+    if (!resets.length) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', message: 'Kode reset tidak valid atau sudah kedaluwarsa.' });
+    }
+
+    const passwordHash = await auth.hashSecret(newPassword);
+    await connection.query(
+      'UPDATE app_users SET password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?',
+      [passwordHash, owners[0].user_id]
+    );
+    await connection.query(
+      'UPDATE owner_password_resets SET used_at = UTC_TIMESTAMP() WHERE reset_id = ?',
+      [resets[0].reset_id]
+    );
+    await connection.query(
+      'UPDATE owner_password_resets SET used_at = UTC_TIMESTAMP() WHERE owner_user_id = ? AND used_at IS NULL',
+      [owners[0].user_id]
+    );
+    await connection.query(
+      'UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL',
+      [owners[0].user_id]
+    );
+    await connection.commit();
+    res.json({ status: 'ok', message: 'Password Owner berhasil diperbarui. Silakan login kembali.' });
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rollbackError) { console.error('Gagal membatalkan reset password Owner:', rollbackError); }
+    }
+    handleError(res, error, 'Reset password Owner gagal:');
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -269,7 +426,8 @@ router.get('/courier/requests/:token', async (req, res) => {
               u.user_id, u.role, u.email, u.display_name, u.is_active
        FROM courier_login_requests r
        JOIN app_users u ON u.user_id = r.courier_user_id
-       WHERE r.challenge_hash = ? FOR UPDATE`,
+       WHERE r.challenge_hash = ? AND u.role = 'COURIER'
+       FOR UPDATE`,
       [auth.hashToken(token)]
     );
     if (!requests.length || !requests[0].request_valid || requests[0].consumed_at) {
@@ -306,6 +464,101 @@ router.get('/courier/requests/:token', async (req, res) => {
   }
 });
 
+router.post('/cashier/requests', rateLimit, async (req, res) => {
+  const name = boundedString(req.body && req.body.name, 100);
+  const accessCode = req.body && req.body.access_code;
+  if (!name || !validAccessCode(accessCode)) {
+    return res.status(400).json({ status: 'error', message: 'Nama wajib diisi dan kode akses harus terdiri dari 8 sampai 128 karakter.' });
+  }
+  try {
+    const nameKey = auth.normalizeName(name);
+    const [cashiers] = await pool.query(
+      "SELECT user_id, role, display_name, access_code_hash, is_active FROM app_users WHERE role = 'CASHIER' AND name_key = ? LIMIT 1",
+      [nameKey]
+    );
+    const validAccess = await verifySecretOrDummy(accessCode, cashiers[0] && cashiers[0].access_code_hash);
+    if (!cashiers.length || !cashiers[0].is_active || !validAccess) {
+      return res.status(401).json({ status: 'error', message: 'Nama atau kode akses tidak sesuai, atau akses Kasir sedang nonaktif.' });
+    }
+    const challenge = crypto.randomBytes(32).toString('base64url');
+    const [result] = await pool.query(
+      `INSERT INTO courier_login_requests
+        (courier_user_id, challenge_hash, status, expires_at)
+       VALUES (?, ?, 'PENDING', DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${REQUEST_TTL_MINUTES} MINUTE))`,
+      [cashiers[0].user_id, auth.hashToken(challenge)]
+    );
+    let notification;
+    try {
+      notification = await notifyOwnerOfLoginRequest(cashiers[0], result.insertId);
+    } catch (emailError) {
+      console.error('Email permintaan login Kasir gagal dikirim:', emailError);
+      notification = { sent: false, reason: 'Email gagal dikirim; permintaan tetap dapat ditinjau di panel Owner.' };
+    }
+    res.status(201).json({
+      status: 'ok',
+      data: {
+        requestToken: challenge,
+        expiresInSeconds: REQUEST_TTL_MINUTES * 60,
+        notification: notification
+      },
+      message: 'Permintaan login dikirim ke Owner. Tunggu persetujuan sebelum masuk.'
+    });
+  } catch (error) {
+    handleError(res, error, 'Gagal membuat permintaan login Kasir:');
+  }
+});
+
+router.get('/cashier/requests/:token', async (req, res) => {
+  const token = boundedString(req.params.token, 128);
+  if (!token) return res.status(400).json({ status: 'error', message: 'Token permintaan tidak valid.' });
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [requests] = await connection.query(
+      `SELECT r.request_id, r.status, r.expires_at, r.consumed_at,
+              (r.expires_at > UTC_TIMESTAMP()) AS request_valid,
+              u.user_id, u.role, u.email, u.display_name, u.is_active
+       FROM courier_login_requests r
+       JOIN app_users u ON u.user_id = r.courier_user_id
+       WHERE r.challenge_hash = ? AND u.role = 'CASHIER'
+       FOR UPDATE`,
+      [auth.hashToken(token)]
+    );
+    if (!requests.length || !requests[0].request_valid || requests[0].consumed_at) {
+      await connection.rollback();
+      return res.status(410).json({ status: 'error', message: 'Permintaan login sudah kedaluwarsa atau telah digunakan.' });
+    }
+    const request = requests[0];
+    if (request.status === 'REJECTED' || !request.is_active) {
+      await connection.commit();
+      return res.json({ status: 'ok', data: { status: 'REJECTED' } });
+    }
+    if (request.status !== 'APPROVED') {
+      await connection.commit();
+      return res.json({ status: 'ok', data: { status: 'PENDING' } });
+    }
+    const sessionToken = await auth.createSessionToken(request.user_id, connection);
+    await connection.query(
+      'UPDATE courier_login_requests SET consumed_at = UTC_TIMESTAMP() WHERE request_id = ?',
+      [request.request_id]
+    );
+    await connection.commit();
+    auth.setSessionCookie(res, sessionToken);
+    res.json({
+      status: 'ok',
+      data: { status: 'APPROVED', user: { id: request.user_id, role: 'CASHIER', name: request.display_name } }
+    });
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rollbackError) { console.error('Gagal membatalkan pengecekan permintaan Kasir:', rollbackError); }
+    }
+    handleError(res, error, 'Gagal memeriksa persetujuan Kasir:');
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
 router.post('/logout', async (req, res) => {
   try {
     await auth.revokeCurrentSession(req);
@@ -328,7 +581,7 @@ router.get('/couriers', auth.requireSession, auth.requireOwner, async (req, res)
               u.user_id AS courier_id, u.display_name AS courier_name
        FROM courier_login_requests r
        JOIN app_users u ON u.user_id = r.courier_user_id
-       WHERE r.expires_at > UTC_TIMESTAMP() AND r.status = 'PENDING'
+       WHERE r.expires_at > UTC_TIMESTAMP() AND r.status = 'PENDING' AND u.role = 'COURIER'
        ORDER BY r.requested_at DESC`
     );
     res.json({ status: 'ok', data: { couriers: couriers, requests: requests } });
@@ -377,6 +630,141 @@ router.post('/couriers', auth.requireSession, auth.requireOwner, async (req, res
       try { await connection.rollback(); } catch (rollbackError) { console.error('Gagal membatalkan penyimpanan akun Kurir:', rollbackError); }
     }
     handleError(res, error, 'Gagal menyimpan akun Kurir:');
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.get('/cashiers', auth.requireSession, auth.requireOwner, async (req, res) => {
+  try {
+    const [cashiers] = await pool.query(
+      `SELECT user_id, display_name, is_active, created_at
+       FROM app_users WHERE role = 'CASHIER'
+       ORDER BY display_name`
+    );
+    const [requests] = await pool.query(
+      `SELECT r.request_id, r.status, r.requested_at, r.expires_at,
+              u.user_id AS cashier_id, u.display_name AS cashier_name
+       FROM courier_login_requests r
+       JOIN app_users u ON u.user_id = r.courier_user_id
+       WHERE r.expires_at > UTC_TIMESTAMP() AND r.status = 'PENDING' AND u.role = 'CASHIER'
+       ORDER BY r.requested_at DESC`
+    );
+    res.json({ status: 'ok', data: { cashiers: cashiers, requests: requests } });
+  } catch (error) {
+    handleError(res, error, 'Gagal mengambil daftar akses Kasir:');
+  }
+});
+
+router.post('/cashiers', auth.requireSession, auth.requireOwner, async (req, res) => {
+  const name = boundedString(req.body && req.body.name, 100);
+  const accessCode = req.body && req.body.access_code;
+  if (!name || !validAccessCode(accessCode)) {
+    return res.status(400).json({ status: 'error', message: 'Nama wajib diisi dan kode akses harus terdiri dari 8 sampai 128 karakter.' });
+  }
+  let connection;
+  try {
+    const nameKey = auth.normalizeName(name);
+    const accessCodeHash = await auth.hashSecret(accessCode);
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    await connection.query(
+      `INSERT INTO app_users (role, name_key, display_name, access_code_hash, is_active)
+       VALUES ('CASHIER', ?, ?, ?, 1)
+       ON DUPLICATE KEY UPDATE display_name = VALUES(display_name),
+         access_code_hash = VALUES(access_code_hash), is_active = 1`,
+      [nameKey, name, accessCodeHash]
+    );
+    const [rows] = await connection.query(
+      'SELECT user_id, display_name, is_active FROM app_users WHERE role = ? AND name_key = ?',
+      ['CASHIER', nameKey]
+    );
+    if (!rows.length) throw new Error('Akun Kasir tidak ditemukan setelah disimpan.');
+    await connection.query(
+      'UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL',
+      [rows[0].user_id]
+    );
+    await connection.query(
+      `UPDATE courier_login_requests SET status = 'REJECTED', resolved_at = UTC_TIMESTAMP()
+       WHERE courier_user_id = ? AND status = 'PENDING'`,
+      [rows[0].user_id]
+    );
+    await connection.commit();
+    res.status(201).json({ status: 'ok', message: 'Akun Kasir berhasil disimpan. Login baru tetap memerlukan persetujuan Owner.', data: rows[0] });
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rollbackError) { console.error('Gagal membatalkan penyimpanan akun Kasir:', rollbackError); }
+    }
+    handleError(res, error, 'Gagal menyimpan akun Kasir:');
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.patch('/cashiers/:id', auth.requireSession, auth.requireOwner, async (req, res) => {
+  const userId = Number(req.params.id);
+  if (!Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({ status: 'error', message: 'ID Kasir tidak valid.' });
+  const name = req.body && req.body.name === undefined ? undefined : boundedString(req.body && req.body.name, 100);
+  const accessCode = req.body && req.body.access_code;
+  const isActive = req.body && req.body.is_active;
+  if (name === null || (accessCode !== undefined && !validAccessCode(accessCode)) || (isActive !== undefined && typeof isActive !== 'boolean')) {
+    return res.status(400).json({ status: 'error', message: 'Nama, kode akses, atau status aktif tidak valid.' });
+  }
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [rows] = await connection.query(
+      "SELECT user_id, display_name, name_key FROM app_users WHERE user_id = ? AND role = 'CASHIER' FOR UPDATE",
+      [userId]
+    );
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', message: 'Akun Kasir tidak ditemukan.' });
+    }
+    const updates = [];
+    const values = [];
+    if (name !== undefined) {
+      updates.push('display_name = ?', 'name_key = ?');
+      values.push(name, auth.normalizeName(name));
+    }
+    if (accessCode !== undefined) {
+      updates.push('access_code_hash = ?');
+      values.push(await auth.hashSecret(accessCode));
+    }
+    if (isActive !== undefined) {
+      updates.push('is_active = ?');
+      values.push(isActive ? 1 : 0);
+    }
+    if (updates.length) {
+      values.push(userId);
+      await connection.query('UPDATE app_users SET ' + updates.join(', ') + ' WHERE user_id = ?', values);
+    }
+    if (isActive === false || accessCode !== undefined) {
+      await connection.query(
+        'UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL',
+        [userId]
+      );
+      await connection.query(
+        `UPDATE courier_login_requests SET status = 'REJECTED', resolved_at = UTC_TIMESTAMP()
+         WHERE courier_user_id = ? AND status = 'PENDING'`,
+        [userId]
+      );
+    }
+    const [updated] = await connection.query(
+      'SELECT user_id, display_name, is_active FROM app_users WHERE user_id = ?',
+      [userId]
+    );
+    await connection.commit();
+    res.json({ status: 'ok', message: isActive === false ? 'Akses dicabut dan sesi Kasir dihentikan.' : 'Akun Kasir berhasil diperbarui.', data: updated[0] });
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rollbackError) { console.error('Gagal membatalkan perubahan akun Kasir:', rollbackError); }
+    }
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ status: 'error', message: 'Nama Kasir tersebut sudah digunakan.' });
+    }
+    handleError(res, error, 'Gagal memperbarui akun Kasir:');
   } finally {
     if (connection) connection.release();
   }

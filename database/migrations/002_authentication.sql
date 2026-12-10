@@ -45,3 +45,19 @@ CREATE TABLE IF NOT EXISTS courier_login_requests (
   CONSTRAINT fk_courier_requests_user
     FOREIGN KEY (courier_user_id) REFERENCES app_users (user_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS owner_password_resets (
+  reset_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  owner_user_id BIGINT UNSIGNED NOT NULL,
+  otp_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (reset_id),
+  KEY ix_owner_password_resets_owner_expiry (owner_user_id, expires_at, used_at),
+  CONSTRAINT fk_owner_password_resets_owner
+    FOREIGN KEY (owner_user_id) REFERENCES app_users (user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE app_users
+  MODIFY role ENUM('OWNER', 'COURIER', 'CASHIER') NOT NULL;
